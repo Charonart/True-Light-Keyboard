@@ -53,7 +53,7 @@ class KeyboardCanvasView(context: Context) : View(context) {
     interface OnKeyboardActionListener {
         fun onChar(c: Char)
         fun onSpace()
-        fun onBackspace()
+        fun onBackspace(isRepeat: Boolean = false)
         fun onDeleteWord()
         fun onMoveCursor(delta: Int)
         fun onSelectCursor(delta: Int)
@@ -145,6 +145,10 @@ class KeyboardCanvasView(context: Context) : View(context) {
     var hapticEnabled: Boolean = true
     var hapticStrength: Int = KeyboardPrefs.HAPTIC_MEDIUM
     var soundEnabled: Boolean = false
+    var soundProfile: Int = KeyboardPrefs.SOUND_PROFILE_SOFT
+    var soundVolume: Int = KeyboardPrefs.DEFAULT_SOUND_VOLUME
+    var dynamicHitboxEnabled: Boolean = true
+    var currentNextLetterMask: Int = 0
     var longPressSymbolsEnabled: Boolean = true
     var keyPopupEnabled: Boolean = true
     var keypressAnimationEnabled: Boolean = true
@@ -178,6 +182,7 @@ class KeyboardCanvasView(context: Context) : View(context) {
             null
         }
     }
+    private val keypressSoundPlayer = KeypressSoundPlayer(context.applicationContext)
     private val hapticEffectLight: VibrationEffect? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
         VibrationEffect.createOneShot(8L, 50)
     } else {
@@ -303,6 +308,7 @@ class KeyboardCanvasView(context: Context) : View(context) {
     private var longPressSlot: Int = -1
     private var deleteSlot: Int = -1
     private var deleteSwipeTriggered: Boolean = false
+    private var backspaceDownUptimeMs: Long = 0L
     private var spaceSlot: Int = -1
     private var spaceGlideActive: Boolean = false
     private var spaceGlideSelectionMode: Boolean = false
@@ -336,14 +342,20 @@ class KeyboardCanvasView(context: Context) : View(context) {
                 !deleteSwipeTriggered &&
                 pointerKeys[slot]?.type == KeyModel.TYPE_DELETE
             ) {
+                val nextDelayMs: Long
                 if (isEmojiSearchMode) {
                     handleEmojiSearchBackspace()
+                    nextDelayMs = 48L
+                } else if ((SystemClock.uptimeMillis() - backspaceDownUptimeMs) >= 1000L) {
+                    actionListener?.onDeleteWord()
+                    nextDelayMs = 110L
                 } else {
-                    actionListener?.onBackspace()
+                    actionListener?.onBackspace(isRepeat = true)
+                    nextDelayMs = 48L
                 }
                 triggerHaptic()
                 playKeySound(KeyModel.TYPE_DELETE)
-                mainHandler.postDelayed(this, 50L)
+                mainHandler.postDelayed(this, nextDelayMs)
             }
         }
     }
@@ -449,6 +461,7 @@ class KeyboardCanvasView(context: Context) : View(context) {
         clearKeyAnimations()
         clearClipboardThumbnails()
         emojiPanel?.detach()
+        keypressSoundPlayer.release()
     }
 
     override fun computeScroll() {
@@ -495,6 +508,10 @@ class KeyboardCanvasView(context: Context) : View(context) {
         hapticEnabled = config.hapticEnabled
         hapticStrength = config.hapticStrength
         soundEnabled = config.soundEnabled
+        soundProfile = config.soundProfile
+        soundVolume = config.soundVolume
+        dynamicHitboxEnabled = config.dynamicHitboxEnabled
+        keypressSoundPlayer.configure(context, soundEnabled, soundProfile, soundVolume)
         longPressSymbolsEnabled = config.longPressSymbols
         keyPopupEnabled = config.keyPopupEnabled
         keypressAnimationEnabled = config.keypressAnimation
@@ -557,6 +574,7 @@ class KeyboardCanvasView(context: Context) : View(context) {
         emojiPanel = null
         historyManager = null
         EmojiSearchIndex.release()
+        keypressSoundPlayer.release()
     }
 
     fun clearClipboardThumbnails() {
@@ -2424,7 +2442,8 @@ class KeyboardCanvasView(context: Context) : View(context) {
     }
 
     private fun handlePointerDown(pointerId: Int, px: Float, py: Float) {
-        val key = layout.findKeyAt(px, py) ?: return
+        val mask = if (dynamicHitboxEnabled && !isEmojiSearchMode) currentNextLetterMask else 0
+        val key = layout.findKeyAt(px, py, mask) ?: return
 
         // KEY ROLLOVER: If this new pointer hits a normal key while another finger is still holding
         // a different normal key, immediately commit the earlier key in press order (zero drops!)
@@ -2473,10 +2492,11 @@ class KeyboardCanvasView(context: Context) : View(context) {
             KeyModel.TYPE_DELETE -> {
                 deleteSlot = slot
                 deleteSwipeTriggered = false
+                backspaceDownUptimeMs = SystemClock.uptimeMillis()
                 if (isEmojiSearchMode) {
                     handleEmojiSearchBackspace()
                 } else {
-                    actionListener?.onBackspace()
+                    actionListener?.onBackspace(isRepeat = false)
                 }
                 mainHandler.removeCallbacks(backspaceRepeatRunnable)
                 mainHandler.postDelayed(backspaceRepeatRunnable, 350L)
@@ -2656,25 +2676,33 @@ class KeyboardCanvasView(context: Context) : View(context) {
             }
 
             // 4. Slide to adjacent key (if long press hasn't already fired)
-            if (!pointerLongPressConsumed[slot] && !key.contains(px, py)) {
-                val newKey = layout.findKeyAt(px, py)
-                if (newKey !== key) {
-                    releaseKeyVisual(key, slot)
-                    if (longPressSlot == slot) {
-                        mainHandler.removeCallbacks(longPressRunnable)
-                        longPressSlot = -1
-                    }
-                    pointerKeys[slot] = newKey
-                    if (newKey != null) {
-                        newKey.isPressed = true
-                        if (newKey.type == KeyModel.TYPE_NORMAL) {
-                            activePopupKey = newKey
-                            popupLongPressTriggered = false
+            if (!pointerLongPressConsumed[slot]) {
+                val b = key.bounds
+                val hysteresis = 6f * density
+                val withinHysteresis = px >= b.left - hysteresis &&
+                    px <= b.right + hysteresis &&
+                    py >= b.top - hysteresis &&
+                    py <= b.bottom + hysteresis
+                if (!withinHysteresis) {
+                    val newKey = layout.findKeyAt(px, py, 0)
+                    if (newKey !== key) {
+                        releaseKeyVisual(key, slot)
+                        if (longPressSlot == slot) {
+                            mainHandler.removeCallbacks(longPressRunnable)
+                            longPressSlot = -1
                         }
-                    } else if (activePopupKey === key) {
-                        activePopupKey = findLatestPressedNormalKey()
+                        pointerKeys[slot] = newKey
+                        if (newKey != null) {
+                            newKey.isPressed = true
+                            if (newKey.type == KeyModel.TYPE_NORMAL) {
+                                activePopupKey = newKey
+                                popupLongPressTriggered = false
+                            }
+                        } else if (activePopupKey === key) {
+                            activePopupKey = findLatestPressedNormalKey()
+                        }
+                        needsInvalidate = true
                     }
-                    needsInvalidate = true
                 }
             }
         }
@@ -2704,6 +2732,7 @@ class KeyboardCanvasView(context: Context) : View(context) {
             mainHandler.removeCallbacks(backspaceRepeatRunnable)
             deleteSlot = -1
             deleteSwipeTriggered = false
+            backspaceDownUptimeMs = 0L
         }
 
         val wasSpaceGlide = (spaceSlot == slot && spaceGlideActive)
@@ -3205,6 +3234,7 @@ class KeyboardCanvasView(context: Context) : View(context) {
             accentPopupDragged = false
             deleteSlot = -1
             deleteSwipeTriggered = false
+            backspaceDownUptimeMs = 0L
             spaceSlot = -1
             spaceGlideActive = false
             spaceGlideSelectionMode = false
@@ -3239,6 +3269,7 @@ class KeyboardCanvasView(context: Context) : View(context) {
         emojiSearchClosePressed = false
         deleteSlot = -1
         deleteSwipeTriggered = false
+        backspaceDownUptimeMs = 0L
         spaceSlot = -1
         spaceGlideActive = false
         spaceGlideSelectionMode = false
@@ -3270,17 +3301,7 @@ class KeyboardCanvasView(context: Context) : View(context) {
 
     private fun playKeySound(keyType: Int) {
         if (!soundEnabled) return
-        val fx = when (keyType) {
-            KeyModel.TYPE_DELETE -> AudioManager.FX_KEYPRESS_DELETE
-            KeyModel.TYPE_SPACE -> AudioManager.FX_KEYPRESS_SPACEBAR
-            KeyModel.TYPE_ENTER -> AudioManager.FX_KEYPRESS_RETURN
-            else -> AudioManager.FX_KEYPRESS_STANDARD
-        }
-        try {
-            audioManager?.playSoundEffect(fx)
-        } catch (_: Throwable) {
-            // Ignore audio playback errors
-        }
+        keypressSoundPlayer.play(keyType, audioManager)
     }
 
     private fun cancelTimers() {

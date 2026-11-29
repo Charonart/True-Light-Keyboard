@@ -354,11 +354,34 @@ class VniFsmEngine : InputEngine {
     }
 
     override fun getComposingText(): String {
+        return getComposingCharSequence().toString()
+    }
+
+    override fun getComposingCharSequence(): CharSequence {
         sb.setLength(0)
         for (i in 0 until bufferLength) {
             sb.append(buffer[i])
         }
-        return sb.toString()
+        return sb
+    }
+
+    override fun loadCommittedWord(word: String): Boolean {
+        val len = word.length
+        if (len !in 1..32) return false
+        for (i in 0 until len) {
+            if (!word[i].isLetter()) return false
+        }
+        reset()
+        for (i in 0 until len) {
+            val ch = word[i]
+            buffer[i] = ch
+            rawKeys[i] = ch
+        }
+        bufferLength = len
+        rawLength = len
+        recalcCurrentTone()
+        recalcHasTransformed()
+        return true
     }
 
     override fun length(): Int = bufferLength

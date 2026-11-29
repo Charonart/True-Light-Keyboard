@@ -4,6 +4,17 @@ All notable changes to **True Light Keyboard** are documented in this file.
 
 ---
 
+## [1.6.0] — 2026-11-29
+
+### New
+- **Synthesized Keypress Audio Engine & Profiles**: Custom `SoundPool` audio synthesizer with 3 selectable profiles (**Soft**, **Thock**, **Pop**), an independent volume slider (`10–100%`), and live Settings preview — works reliably even when Android system Touch Sounds are disabled (`0 KB` standby RAM).
+- **Backspace Re-compose**: Press **Backspace** right after a space to pull the previous word back into composing mode and edit Vietnamese accents or letters seamlessly.
+
+### Improved
+- **Dynamic Key Hitboxes, Touch Hysteresis & Progressive Word Deletion**: Subtle rim-touch weighting for likely next letters (`~104 B` static table), a `6dp` touch hysteresis cushion to prevent accidental neighbor slips on key release, and automatic progressive word deletion when holding **Backspace** past 1 second.
+
+---
+
 ## [1.5.0] — 2026-11-29
 
 ### New

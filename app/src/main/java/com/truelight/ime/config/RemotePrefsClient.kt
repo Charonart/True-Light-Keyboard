@@ -286,6 +286,36 @@ class RemotePrefsClient(context: Context) {
         get() = getSnapshot()?.getBoolean(KeyboardPrefs.KEY_SOUND_ENABLED, false) ?: false
         set(value) = putBool(KeyboardPrefs.KEY_SOUND_ENABLED, value)
 
+    var soundProfile: Int
+        get() = (getSnapshot()?.getInt(
+            KeyboardPrefs.KEY_SOUND_PROFILE,
+            KeyboardPrefs.SOUND_PROFILE_SOFT
+        ) ?: KeyboardPrefs.SOUND_PROFILE_SOFT)
+            .coerceIn(KeyboardPrefs.SOUND_PROFILE_SOFT, KeyboardPrefs.SOUND_PROFILE_POP)
+        set(value) = putInt(
+            KeyboardPrefs.KEY_SOUND_PROFILE,
+            value.coerceIn(KeyboardPrefs.SOUND_PROFILE_SOFT, KeyboardPrefs.SOUND_PROFILE_POP)
+        )
+
+    var soundVolume: Int
+        get() = (getSnapshot()?.getInt(
+            KeyboardPrefs.KEY_SOUND_VOLUME,
+            KeyboardPrefs.DEFAULT_SOUND_VOLUME
+        ) ?: KeyboardPrefs.DEFAULT_SOUND_VOLUME)
+            .coerceIn(KeyboardPrefs.MIN_SOUND_VOLUME, KeyboardPrefs.MAX_SOUND_VOLUME)
+        set(value) = putInt(
+            KeyboardPrefs.KEY_SOUND_VOLUME,
+            value.coerceIn(KeyboardPrefs.MIN_SOUND_VOLUME, KeyboardPrefs.MAX_SOUND_VOLUME)
+        )
+
+    var dynamicHitboxEnabled: Boolean
+        get() = getSnapshot()?.getBoolean(KeyboardPrefs.KEY_DYNAMIC_HITBOX, true) ?: true
+        set(value) = putBool(KeyboardPrefs.KEY_DYNAMIC_HITBOX, value)
+
+    var backspaceRecomposeEnabled: Boolean
+        get() = getSnapshot()?.getBoolean(KeyboardPrefs.KEY_BACKSPACE_RECOMPOSE, true) ?: true
+        set(value) = putBool(KeyboardPrefs.KEY_BACKSPACE_RECOMPOSE, value)
+
     var hapticStrength: Int
         get() = (getSnapshot()?.getInt(
             KeyboardPrefs.KEY_HAPTIC_STRENGTH,

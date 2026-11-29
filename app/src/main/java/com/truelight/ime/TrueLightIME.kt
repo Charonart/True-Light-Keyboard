@@ -25,6 +25,7 @@ import com.truelight.ime.lang.LanguageRegistry
 import com.truelight.ime.lang.LanguageSpec
 import com.truelight.ime.suggest.SuggestionManager
 import com.truelight.ime.ui.KeyboardCanvasView
+import com.truelight.ime.ui.NextKeyPredictor
 
 /**
  * True Light Keyboard - Ultra-lightweight, zero-allocation, global Android IME.
@@ -124,6 +125,7 @@ class TrueLightIME : InputMethodService(),
         val view = keyboardView ?: return
         view.currentImeAction = info.imeOptions and EditorInfo.IME_MASK_ACTION
         applySettingsToView()
+        syncNextLetterMask()
 
         if (broker.shouldUseNumpad()) {
             view.switchToNumpad()
@@ -144,6 +146,7 @@ class TrueLightIME : InputMethodService(),
         setKeyboardVisibility(false)
         broker.finishComposingText()
         activeEngine.reset()
+        syncNextLetterMask()
         suggestionManager.clearSuggestions()
         suggestionManager.clearUndo()
     }
@@ -153,6 +156,7 @@ class TrueLightIME : InputMethodService(),
         setKeyboardVisibility(false)
         broker.finishComposingText()
         activeEngine.reset()
+        syncNextLetterMask()
         suggestionManager.clearSuggestions()
         suggestionManager.clearUndo()
         keyboardView?.releaseTransientUiMemory()
@@ -237,7 +241,8 @@ class TrueLightIME : InputMethodService(),
                 loadLanguageAndSuggestions()
             }
             KeyboardPrefs.KEY_DOUBLE_SPACE_PERIOD,
-            KeyboardPrefs.KEY_SMART_PUNCTUATION -> {
+            KeyboardPrefs.KEY_SMART_PUNCTUATION,
+            KeyboardPrefs.KEY_BACKSPACE_RECOMPOSE -> {
                 // Read dynamically on key press; no layout rebuild needed
             }
             else -> {
@@ -269,6 +274,7 @@ class TrueLightIME : InputMethodService(),
             ) {
                 broker.finishComposingText()
                 activeEngine.reset()
+                syncNextLetterMask()
                 suggestionManager.clearSuggestions()
                 keyboardView?.invalidate()
             }
@@ -332,10 +338,30 @@ class TrueLightIME : InputMethodService(),
             soundEnabled = prefs.soundEnabled,
             languageSpec = activeLanguage,
             multipleLanguages = prefs.enabledLanguages.size > 1,
-            oneHandedMode = prefs.oneHandedMode
+            oneHandedMode = prefs.oneHandedMode,
+            soundProfile = prefs.soundProfile,
+            soundVolume = prefs.soundVolume,
+            dynamicHitboxEnabled = prefs.dynamicHitboxEnabled
         )
         view.applyConfig(this, config)
+        syncNextLetterMask()
         updateNavigationBarColor()
+    }
+
+    private fun syncNextLetterMask() {
+        val view = keyboardView ?: return
+        if (!prefs.dynamicHitboxEnabled ||
+            activeEngine.isEmpty() ||
+            suggestionManager.isPrivateField ||
+            broker.isDirectDispatch()
+        ) {
+            view.currentNextLetterMask = 0
+            return
+        }
+        view.currentNextLetterMask = NextKeyPredictor.computeNextLetterMask(
+            activeEngine.getComposingCharSequence(),
+            activeLanguage.isVietnamese()
+        )
     }
 
     private fun updateAutoCaps() {
@@ -436,29 +462,40 @@ class TrueLightIME : InputMethodService(),
             suggestionManager.clearSuggestions()
             broker.commitCharWithSmartPunctuation(c, prefs.smartPunctuationEnabled)
         }
+        syncNextLetterMask()
         keyboardView?.invalidate()
     }
 
     override fun onSpace() {
         broker.handleSpace(activeEngine, suggestionManager, prefs.doubleSpacePeriodEnabled)
+        syncNextLetterMask()
         updateAutoCaps()
         keyboardView?.invalidate()
     }
 
-    override fun onBackspace() {
-        broker.handleBackspace(activeEngine, suggestionManager)
+    override fun onBackspace(isRepeat: Boolean) {
+        val allowRecompose = prefs.backspaceRecomposeEnabled && keyboardView?.isEmojiMode != true
+        broker.handleBackspace(
+            engine = activeEngine,
+            suggestionManager = suggestionManager,
+            recomposeEnabled = allowRecompose,
+            isRepeat = isRepeat
+        )
+        syncNextLetterMask()
         updateAutoCaps()
         keyboardView?.invalidate()
     }
 
     override fun onDeleteWord() {
         broker.handleDeleteWord(activeEngine, suggestionManager)
+        syncNextLetterMask()
         updateAutoCaps()
         keyboardView?.invalidate()
     }
 
     override fun onMoveCursor(delta: Int) {
         broker.moveCursor(delta, activeEngine, suggestionManager)
+        syncNextLetterMask()
         updateAutoCaps()
         keyboardView?.invalidate()
     }
@@ -469,6 +506,7 @@ class TrueLightIME : InputMethodService(),
             activeEngine.reset()
             suggestionManager.clearSuggestions()
         }
+        syncNextLetterMask()
         suggestionManager.clearUndo()
         broker.selectCursor(delta)
         keyboardView?.invalidate()
@@ -486,12 +524,14 @@ class TrueLightIME : InputMethodService(),
     override fun onEnter() {
         val isShiftPressed = keyboardView?.layout?.isShifted == true
         broker.handleEnter(isShiftPressed, activeEngine, suggestionManager)
+        syncNextLetterMask()
         updateAutoCaps()
         keyboardView?.invalidate()
     }
 
     override fun onInsertNewline() {
         broker.handleInsertNewline(activeEngine, suggestionManager)
+        syncNextLetterMask()
         updateAutoCaps()
         keyboardView?.invalidate()
     }
@@ -502,6 +542,7 @@ class TrueLightIME : InputMethodService(),
             activeEngine.reset()
             suggestionManager.clearSuggestions()
         }
+        syncNextLetterMask()
         suggestionManager.clearUndo()
         broker.commitText(emoji, 1)
         keyboardView?.invalidate()
@@ -529,6 +570,7 @@ class TrueLightIME : InputMethodService(),
 
     override fun onSuggestionSelected(word: String) {
         broker.commitSuggestion(word, activeEngine, suggestionManager)
+        syncNextLetterMask()
         updateAutoCaps()
         keyboardView?.invalidate()
     }
@@ -539,6 +581,7 @@ class TrueLightIME : InputMethodService(),
             activeEngine.reset()
             suggestionManager.clearSuggestions()
         }
+        syncNextLetterMask()
         suggestionManager.clearUndo()
         broker.commitText(text, 1)
         updateAutoCaps()
@@ -551,6 +594,7 @@ class TrueLightIME : InputMethodService(),
             activeEngine.reset()
             suggestionManager.clearSuggestions()
         }
+        syncNextLetterMask()
         suggestionManager.clearUndo()
         broker.commitImageClip(uriString, mimeType)
         keyboardView?.invalidate()

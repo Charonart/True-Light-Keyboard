@@ -399,10 +399,17 @@ class InputConnectionBroker {
      * 1. If engine is composing -> undo last step/char.
      * 2. If editor has selected text -> delete entire selection via commitText("", 1).
      * 3. If user just triggered Auto-Correct -> Undo Auto-Correct and restore original word.
-     * 4. Otherwise delete exact last grapheme/emoji cluster (surrogate pairs, ZWJ, flags, skin tones)
+     * 4. If Backspace Re-compose is enabled (single tap right after `"word "`) -> reload `word`
+     *    back into [engine] and set composing text so tones/diacritics/edits can still be applied.
+     * 5. Otherwise delete exact last grapheme/emoji cluster (surrogate pairs, ZWJ, flags, skin tones)
      *    via deleteSurroundingText(deleteLen, 0), falling back to KEYCODE_DEL.
      */
-    fun handleBackspace(engine: InputEngine, suggestionManager: SuggestionManager? = null): Boolean {
+    fun handleBackspace(
+        engine: InputEngine,
+        suggestionManager: SuggestionManager? = null,
+        recomposeEnabled: Boolean = true,
+        isRepeat: Boolean = false
+    ): Boolean {
         val ic = inputConnection ?: return false
         lastCommittedFromSuggestion = false
         lastSpaceTimeMs = 0L
@@ -442,8 +449,58 @@ class InputConnectionBroker {
                 } else if (isDirectDispatchMode) {
                     sendDirectKeyEvent(KeyEvent.KEYCODE_DEL)
                 } else {
-                    // 3. Emoji/grapheme-safe deletion
                     val before = ic.getTextBeforeCursor(32, 0)
+
+                    // 3. Backspace Re-compose: if cursor is right after `<word> `, strip the
+                    //    trailing space and re-open `<word>` as an active composing word.
+                    if (recomposeEnabled &&
+                        !isRepeat &&
+                        suggestionManager?.isPrivateField != true &&
+                        before != null &&
+                        before.length >= 2 &&
+                        before[before.length - 1] == ' ' &&
+                        before[before.length - 2].isLetter()
+                    ) {
+                        val wordEnd = before.length - 1
+                        var wordStart = wordEnd
+                        while (wordStart > 0) {
+                            val ch = before[wordStart - 1]
+                            if (ch.isLetter() || (ch == '\'' && wordStart >= 2 && before[wordStart - 2].isLetter())) {
+                                wordStart--
+                            } else {
+                                break
+                            }
+                        }
+                        val wordLen = wordEnd - wordStart
+                        val validBoundary = wordStart == 0 ||
+                            before[wordStart - 1] == ' ' ||
+                            before[wordStart - 1] == '\n' ||
+                            before[wordStart - 1] == '\t' ||
+                            before[wordStart - 1] == '\r'
+                        if (validBoundary && wordLen in 1..24) {
+                            val prevWord = before.subSequence(wordStart, wordEnd).toString()
+                            if (engine.loadCommittedWord(prevWord)) {
+                                markImeEdit(composingEnded = false)
+                                val deleted = ic.deleteSurroundingText(prevWord.length + 1, 0)
+                                if (deleted) {
+                                    val composed = ic.setComposingText(prevWord, 1)
+                                    if (!composed) {
+                                        markImeEdit(composingEnded = true)
+                                        ic.commitText(prevWord, 1)
+                                        engine.reset()
+                                    } else {
+                                        suggestionManager?.updateForWord(prevWord)
+                                    }
+                                } else {
+                                    engine.reset()
+                                    sendDirectKeyEvent(KeyEvent.KEYCODE_DEL)
+                                }
+                                return@withBatchEdit
+                            }
+                        }
+                    }
+
+                    // 4. Emoji/grapheme-safe deletion
                     if (before.isNullOrEmpty()) {
                         sendDirectKeyEvent(KeyEvent.KEYCODE_DEL)
                     } else {

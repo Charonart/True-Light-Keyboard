@@ -48,14 +48,14 @@ Measured using `adb shell dumpsys meminfo com.truelight.ime` with the signed **R
 ## Features
 
 ### Fast, Ergonomic Typing
-- **Multi-touch 2-thumb rollover** and Shift+letter chording with nearest-key hit testing (zero dead zones).
+- **Multi-touch 2-thumb rollover**, **dynamic key hitboxes** (`~104 B` static rim-touch weighting), and **6dp touch hysteresis** with nearest-key hit testing (zero dead zones and fewer neighbor slips).
 - **Cursor & Selection Gestures:**
   - Glide horizontally on the **Spacebar** to move the cursor.
   - Hold **Shift + Spacebar glide** to select text left or right.
-  - Swipe left on **Backspace** to delete whole words.
+  - Swipe left on **Backspace** to delete whole words, or hold **Backspace** past 1 second for automatic **progressive word deletion**.
   - Long-press **Enter** for a quick floating picker (**Emoji** or **Newline**), or hold **Shift + Enter** for a direct newline.
 - **One-Handed Mode (Left / Right):** Shrinks the keyboard to ~82% width with pure-vector side-gutter controls to flip sides or expand back to full width.
-- **Smart Typing:** Auto-capitalization, double-space period (`. `), smart punctuation, selection-safe & emoji-grapheme-safe Backspace, subtle 95ms zero-allocation tap animation, and wide editor compatibility (Chrome/WebView, Flutter, Unity, chat apps).
+- **Smart Typing:** **Backspace re-compose** (press Backspace right after Space to re-open the previous word and edit accents or letters), auto-capitalization, double-space period (`. `), smart punctuation, selection-safe & emoji-grapheme-safe Backspace, subtle 95ms zero-allocation tap animation, and wide editor compatibility (Chrome/WebView, Flutter, Unity, chat apps).
 
 ### Multi-Language Support & Downloadable Language Packs (100% Offline Typing)
 Defaults to **English (US)** with 8 built-in languages plus an on-demand **Language Packs Store** (`Settings → Typing → Language Packs`) offering **10 downloadable `.tlpack` starter packs** (with SHA-256 verification and offline `.tlpack` import via Android Storage Access Framework — **0 KB** extra APK or RAM overhead when unused):
@@ -88,7 +88,7 @@ Defaults to **English (US)** with 8 built-in languages plus an on-demand **Langu
 - **Skin-Tone Picker:** Long-press supported people/hand emojis to pick from 6 skin tones.
 
 ### 100% Granular Customization & Themes
-- Toggle key preview popup, top utility bar, number row, sub-labels, comma/period keys, settings gear, Emoji button placement (`Top Bar` / `Bottom` / `Hidden`), keypress animation, keypress sound, haptic strength (`Light` / `Medium` / `Strong`), long-press delay (`200–600ms`), and every gesture individually.
+- Toggle key preview popup, top utility bar, number row, sub-labels, comma/period keys, settings gear, Emoji button placement (`Top Bar` / `Bottom` / `Hidden`), keypress animation, **synthesized keypress audio profiles** (`Soft` / `Thock` / `Pop` with independent `10–100%` volume that works even when system Touch Sounds are disabled, `0 KB` standby RAM), haptic strength (`Light` / `Medium` / `Strong`), long-press delay (`200–600ms`), dynamic key hitboxes, backspace re-compose, and every gesture individually.
 - **Themes:** Material You Dynamic Color (Android 12+), Dark, AMOLED Black, Light, plus a **Custom CSS-like Theme Editor** with 1-tap presets parsed into native `Canvas` paints (no WebView).
 - **Live RAM Pill & In-App Changelog:** Monitor real-time `Active` / `Standby` IME memory and read release notes directly inside Settings.
 

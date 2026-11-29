@@ -30,8 +30,27 @@ object ChangelogData {
 
     val RELEASES: List<ReleaseNote> = listOf(
         ReleaseNote(
-            version = "1.5.0",
+            version = "1.6.0",
             tag = "Latest",
+            date = "Nov 2026",
+            headline = "Synthesized Keypress Audio Profiles, Backspace Re-compose & Dynamic Touch Precision",
+            changes = listOf(
+                ChangeItem(
+                    ChangeType.NEW,
+                    "Synthesized Keypress Audio Engine & Profiles — Custom SoundPool synthesizer (Soft, Thock, Pop) with an independent volume slider (10–100%) that works reliably even when system Touch Sounds are disabled (0 KB standby RAM)."
+                ),
+                ChangeItem(
+                    ChangeType.NEW,
+                    "Backspace Re-compose — Press Backspace right after a space to pull the previous word back into composing mode and fix Vietnamese accents or letters instantly."
+                ),
+                ChangeItem(
+                    ChangeType.IMPROVED,
+                    "Dynamic Key Hitboxes, Touch Hysteresis & Progressive Backspace — Smart rim-touch weighting (~104 B static table), 6dp roll cushion to prevent neighbor slips, and automatic whole-word deletion when holding Backspace past 1 second."
+                )
+            )
+        ),
+        ReleaseNote(
+            version = "1.5.0",
             date = "Nov 2026",
             headline = "Downloadable .tlpack Language Packs, Free-Order Vietnamese Telex & Async Cursor Protection",
             changes = listOf(

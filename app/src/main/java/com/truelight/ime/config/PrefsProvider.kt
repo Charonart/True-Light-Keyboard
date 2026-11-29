@@ -102,6 +102,10 @@ class PrefsProvider : ContentProvider() {
                     putBoolean(KeyboardPrefs.KEY_SHOW_COMMA_KEY, prefs.showCommaKey)
                     putBoolean(KeyboardPrefs.KEY_SHOW_PERIOD_KEY, prefs.showPeriodKey)
                     putBoolean(KeyboardPrefs.KEY_SOUND_ENABLED, prefs.soundEnabled)
+                    putInt(KeyboardPrefs.KEY_SOUND_PROFILE, prefs.soundProfile)
+                    putInt(KeyboardPrefs.KEY_SOUND_VOLUME, prefs.soundVolume)
+                    putBoolean(KeyboardPrefs.KEY_DYNAMIC_HITBOX, prefs.dynamicHitboxEnabled)
+                    putBoolean(KeyboardPrefs.KEY_BACKSPACE_RECOMPOSE, prefs.backspaceRecomposeEnabled)
                     putInt(KeyboardPrefs.KEY_HAPTIC_STRENGTH, prefs.hapticStrength)
                     putInt(KeyboardPrefs.KEY_ONE_HANDED_MODE, prefs.oneHandedMode)
                     putInt(KeyboardPrefs.KEY_CLIPBOARD_AUTO_CLEAR_MIN, prefs.clipboardAutoClearMinutes)
@@ -151,6 +155,8 @@ class PrefsProvider : ContentProvider() {
                     KeyboardPrefs.KEY_SHOW_COMMA_KEY -> prefs.showCommaKey = value
                     KeyboardPrefs.KEY_SHOW_PERIOD_KEY -> prefs.showPeriodKey = value
                     KeyboardPrefs.KEY_SOUND_ENABLED -> prefs.soundEnabled = value
+                    KeyboardPrefs.KEY_DYNAMIC_HITBOX -> prefs.dynamicHitboxEnabled = value
+                    KeyboardPrefs.KEY_BACKSPACE_RECOMPOSE -> prefs.backspaceRecomposeEnabled = value
                     KeyboardPrefs.KEY_AGGRESSIVE_STANDBY_TRIM -> prefs.aggressiveStandbyTrimEnabled = value
                     else -> prefs.prefs.edit().putBoolean(key, value).apply()
                 }
@@ -173,6 +179,8 @@ class PrefsProvider : ContentProvider() {
                     KeyboardPrefs.KEY_LONG_PRESS_ENTER_ACTION -> prefs.longPressEnterAction = value
                     KeyboardPrefs.KEY_LONG_PRESS_DELAY_MS -> prefs.longPressDelayMs = value
                     KeyboardPrefs.KEY_EMOJI_BUTTON_MODE -> prefs.emojiButtonMode = value
+                    KeyboardPrefs.KEY_SOUND_PROFILE -> prefs.soundProfile = value
+                    KeyboardPrefs.KEY_SOUND_VOLUME -> prefs.soundVolume = value
                     KeyboardPrefs.KEY_HAPTIC_STRENGTH -> prefs.hapticStrength = value
                     KeyboardPrefs.KEY_ONE_HANDED_MODE -> prefs.oneHandedMode = value
                     KeyboardPrefs.KEY_CLIPBOARD_AUTO_CLEAR_MIN -> prefs.clipboardAutoClearMinutes = value

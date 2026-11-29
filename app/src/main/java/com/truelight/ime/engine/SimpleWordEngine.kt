@@ -51,11 +51,30 @@ class SimpleWordEngine : InputEngine {
     }
 
     override fun getComposingText(): String {
+        return getComposingCharSequence().toString()
+    }
+
+    override fun getComposingCharSequence(): CharSequence {
         sb.setLength(0)
         for (i in 0 until bufferLength) {
             sb.append(buffer[i])
         }
-        return sb.toString()
+        return sb
+    }
+
+    override fun loadCommittedWord(word: String): Boolean {
+        val len = word.length
+        if (len !in 1..32) return false
+        for (i in 0 until len) {
+            val ch = word[i]
+            if (!ch.isLetter() && ch != '\'') return false
+        }
+        reset()
+        for (i in 0 until len) {
+            buffer[i] = word[i]
+        }
+        bufferLength = len
+        return true
     }
 
     override fun length(): Int = bufferLength

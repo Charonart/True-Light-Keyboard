@@ -31,5 +31,8 @@ data class KeyboardConfig(
     val soundEnabled: Boolean,
     val languageSpec: LanguageSpec,
     val multipleLanguages: Boolean,
-    val oneHandedMode: Int = KeyboardPrefs.ONE_HANDED_OFF
+    val oneHandedMode: Int = KeyboardPrefs.ONE_HANDED_OFF,
+    val soundProfile: Int = KeyboardPrefs.SOUND_PROFILE_SOFT,
+    val soundVolume: Int = KeyboardPrefs.DEFAULT_SOUND_VOLUME,
+    val dynamicHitboxEnabled: Boolean = true
 )

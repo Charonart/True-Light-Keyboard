@@ -553,11 +553,10 @@ class KeyboardLayout(private val theme: KeyboardTheme) {
     }
 
     /**
-     * Zero-dead-zone hit resolution (100% zero-allocation).
-     * Checks exact visual bounds first, then resolves gaps/margins to the nearest keycap edge
-     * within the active keyboard horizontal region (respecting One-Handed Mode gutter).
+     * Zero-dead-zone hit resolution (100% zero-allocation) with optional dynamic next-letter
+     * rim/gap weighting when [nextLetterMask] != 0 in [Mode.ALPHA].
      */
-    fun findKeyAt(x: Float, y: Float): KeyModel? {
+    fun findKeyAt(x: Float, y: Float, nextLetterMask: Int = 0): KeyModel? {
         val keys = getActiveKeys()
         if (keys.isEmpty()) return null
         if (y < lastTopOffset) return null
@@ -565,6 +564,38 @@ class KeyboardLayout(private val theme: KeyboardTheme) {
         val rightEdge = horizontalOffsetX + contentWidth.toFloat()
         if (contentWidth > 0 && (x < leftEdge || x > rightEdge || y > lastTopOffset + lastKeyAreaHeight)) {
             return null
+        }
+
+        if (currentMode == Mode.ALPHA && nextLetterMask != 0) {
+            // 1. Core safety zone: direct center taps NEVER get overridden
+            for (i in keys.indices) {
+                val k = keys[i]
+                val b = k.bounds
+                if (NextKeyPredictor.isInsideCore(x, y, b.left, b.top, b.right, b.bottom)) {
+                    return k
+                }
+            }
+
+            // 2. Rim & gap zone: weighted squared distance within local neighborhood
+            var bestCandidate: KeyModel? = null
+            var bestWeightedSq = Float.MAX_VALUE
+            for (i in keys.indices) {
+                val k = keys[i]
+                val b = k.bounds
+                val isPredicted = k.type == KeyModel.TYPE_NORMAL &&
+                    k.label.length == 1 &&
+                    NextKeyPredictor.isLetterBitSet(nextLetterMask, k.label[0])
+                val weightedSq = NextKeyPredictor.computeWeightedNeighborhoodDistSq(
+                    x, y, b.left, b.top, b.right, b.bottom, isPredicted
+                )
+                if (weightedSq < bestWeightedSq) {
+                    bestWeightedSq = weightedSq
+                    bestCandidate = k
+                }
+            }
+            if (bestCandidate != null) {
+                return bestCandidate
+            }
         }
 
         // 1. Exact visual hit check

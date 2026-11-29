@@ -22,6 +22,13 @@ interface InputEngine {
     fun processChar(c: Char): StepResult
     fun handleBackspace(): Boolean
     fun getComposingText(): String
+    fun getComposingCharSequence(): CharSequence = getComposingText()
+    /**
+     * Loads an already-committed word back into the composing buffer for Backspace Re-compose
+     * (e.g. pressing Backspace right after `"duong "` reloads `"duong"` so typing `'w','f','d'`
+     * seamlessly produces `"đường"`). Returns `true` if accepted by this engine.
+     */
+    fun loadCommittedWord(word: String): Boolean = false
     /**
      * Called right before committing the active word (Space, Enter, punctuation).
      * Allows engines like Vietnamese Telex/VNI to run final syllable checks

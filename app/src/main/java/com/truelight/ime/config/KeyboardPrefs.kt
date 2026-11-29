@@ -59,6 +59,16 @@ class KeyboardPrefs(context: Context) {
         const val KEY_SHOW_COMMA_KEY = "show_comma_key"
         const val KEY_SHOW_PERIOD_KEY = "show_period_key"
         const val KEY_SOUND_ENABLED = "sound_enabled"
+        const val KEY_SOUND_PROFILE = "sound_profile"
+        const val SOUND_PROFILE_SOFT = 0
+        const val SOUND_PROFILE_THOCK = 1
+        const val SOUND_PROFILE_POP = 2
+        const val KEY_SOUND_VOLUME = "sound_volume"
+        const val DEFAULT_SOUND_VOLUME = 70
+        const val MIN_SOUND_VOLUME = 10
+        const val MAX_SOUND_VOLUME = 100
+        const val KEY_DYNAMIC_HITBOX = "dynamic_hitbox"
+        const val KEY_BACKSPACE_RECOMPOSE = "backspace_recompose"
         const val KEY_HAPTIC_STRENGTH = "haptic_strength"
 
         const val KEY_ONE_HANDED_MODE = "one_handed_mode"
@@ -327,6 +337,28 @@ class KeyboardPrefs(context: Context) {
     var soundEnabled: Boolean
         get() = prefs.getBoolean(KEY_SOUND_ENABLED, false)
         set(value) = prefs.edit().putBoolean(KEY_SOUND_ENABLED, value).apply()
+
+    var soundProfile: Int
+        get() = prefs.getInt(KEY_SOUND_PROFILE, SOUND_PROFILE_SOFT)
+            .coerceIn(SOUND_PROFILE_SOFT, SOUND_PROFILE_POP)
+        set(value) = prefs.edit()
+            .putInt(KEY_SOUND_PROFILE, value.coerceIn(SOUND_PROFILE_SOFT, SOUND_PROFILE_POP))
+            .apply()
+
+    var soundVolume: Int
+        get() = prefs.getInt(KEY_SOUND_VOLUME, DEFAULT_SOUND_VOLUME)
+            .coerceIn(MIN_SOUND_VOLUME, MAX_SOUND_VOLUME)
+        set(value) = prefs.edit()
+            .putInt(KEY_SOUND_VOLUME, value.coerceIn(MIN_SOUND_VOLUME, MAX_SOUND_VOLUME))
+            .apply()
+
+    var dynamicHitboxEnabled: Boolean
+        get() = prefs.getBoolean(KEY_DYNAMIC_HITBOX, true)
+        set(value) = prefs.edit().putBoolean(KEY_DYNAMIC_HITBOX, value).apply()
+
+    var backspaceRecomposeEnabled: Boolean
+        get() = prefs.getBoolean(KEY_BACKSPACE_RECOMPOSE, true)
+        set(value) = prefs.edit().putBoolean(KEY_BACKSPACE_RECOMPOSE, value).apply()
 
     var hapticStrength: Int
         get() = prefs.getInt(KEY_HAPTIC_STRENGTH, HAPTIC_MEDIUM)

@@ -1,5 +1,6 @@
 package com.truelight.ime.settings
 
+import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
@@ -10,6 +11,7 @@ import android.database.ContentObserver
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -48,6 +50,7 @@ import com.truelight.ime.config.KeyboardPrefs
 import com.truelight.ime.config.PrefsProvider
 import com.truelight.ime.config.RemotePrefsClient
 import com.truelight.ime.lang.LanguageRegistry
+import com.truelight.ime.ui.KeypressSoundPlayer
 import java.io.BufferedReader
 import java.io.File
 import java.io.FileOutputStream
@@ -185,6 +188,8 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var switchAutoCaps: MaterialSwitch
     private lateinit var switchDoubleSpace: MaterialSwitch
     private lateinit var switchSmartPunct: MaterialSwitch
+    private lateinit var switchBackspaceRecompose: MaterialSwitch
+    private lateinit var switchDynamicHitbox: MaterialSwitch
     private lateinit var switchClipboard: MaterialSwitch
     private lateinit var clipAutoClearContainer: LinearLayout
     private lateinit var clipAutoClearSegments: Array<TextView>
@@ -221,6 +226,11 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var hapticStrengthContainer: LinearLayout
     private lateinit var hapticStrengthSegments: Array<TextView>
     private lateinit var switchSound: MaterialSwitch
+    private lateinit var soundOptionsContainer: LinearLayout
+    private lateinit var soundProfileSegments: Array<TextView>
+    private lateinit var soundVolumeChip: TextView
+    private lateinit var soundVolumeSlider: Slider
+    private var previewSoundPlayer: KeypressSoundPlayer? = null
 
     // About Tab views
     private lateinit var switchAggressiveStandbyTrim: MaterialSwitch
@@ -283,6 +293,18 @@ class SettingsActivity : AppCompatActivity() {
         mainHandler.removeCallbacks(debouncedRamRefreshRunnable)
     }
 
+    override fun onDestroy() {
+        previewSoundPlayer?.release()
+        previewSoundPlayer = null
+        super.onDestroy()
+    }
+
+    private fun getOrCreatePreviewSoundPlayer(): KeypressSoundPlayer {
+        return previewSoundPlayer ?: KeypressSoundPlayer(this).also {
+            previewSoundPlayer = it
+        }
+    }
+
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
@@ -300,9 +322,9 @@ class SettingsActivity : AppCompatActivity() {
         return try {
             @Suppress("DEPRECATION")
             val info = packageManager.getPackageInfo(packageName, 0)
-            info.versionName ?: "1.5.0"
+            info.versionName ?: "1.6.0"
         } catch (_: Exception) {
-            "1.5.0"
+            "1.6.0"
         }
     }
 
@@ -1115,6 +1137,26 @@ class SettingsActivity : AppCompatActivity() {
 
         body.addView(createDivider())
 
+        val recomposeRow = createSwitchRow(
+            title = "Backspace re-compose",
+            subtitle = "Edit accents & letters of previous word after Space",
+            checked = remotePrefs.backspaceRecomposeEnabled
+        ) { remotePrefs.backspaceRecomposeEnabled = it }
+        switchBackspaceRecompose = recomposeRow.second
+        body.addView(recomposeRow.first)
+
+        body.addView(createDivider())
+
+        val hitboxRow = createSwitchRow(
+            title = "Dynamic key hitboxes",
+            subtitle = "Subtly favor likely next keys on rim touches",
+            checked = remotePrefs.dynamicHitboxEnabled
+        ) { remotePrefs.dynamicHitboxEnabled = it }
+        switchDynamicHitbox = hitboxRow.second
+        body.addView(hitboxRow.first)
+
+        body.addView(createDivider())
+
         val clipRow = createSwitchRow(
             title = "Clipboard history",
             subtitle = "Last 10 text & image clips (RAM only)",
@@ -1708,11 +1750,123 @@ class SettingsActivity : AppCompatActivity() {
 
         val soundRow = createSwitchRow(
             title = "Keypress sound",
-            subtitle = "System tap sound effect",
+            subtitle = "Synthesized low-latency tap audio",
             checked = remotePrefs.soundEnabled
-        ) { remotePrefs.soundEnabled = it }
+        ) { isChecked ->
+            remotePrefs.soundEnabled = isChecked
+            soundOptionsContainer.visibility = if (isChecked) View.VISIBLE else View.GONE
+        }
         switchSound = soundRow.second
         body.addView(soundRow.first)
+
+        // Sleek indented sub-panel for Sound profile & volume (visible only when Keypress sound is ON)
+        soundOptionsContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = pillBg(colSurfaceContainer, 14)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            visibility = if (remotePrefs.soundEnabled) View.VISIBLE else View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(10)
+            }
+        }
+
+        soundOptionsContainer.addView(TextView(this).apply {
+            text = "Sound profile"
+            textSize = 13f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextColor(colOnSurfaceVariant)
+            setPadding(dp(2), 0, 0, dp(7))
+        })
+        val soundProfiles = intArrayOf(
+            KeyboardPrefs.SOUND_PROFILE_SOFT,
+            KeyboardPrefs.SOUND_PROFILE_THOCK,
+            KeyboardPrefs.SOUND_PROFILE_POP
+        )
+        val (soundProfSegView, soundProfSegs) = createSegmentedControl(
+            arrayOf("Soft", "Thock", "Pop")
+        ) { idx ->
+            val profile = soundProfiles[idx]
+            remotePrefs.soundProfile = profile
+            updateSoundProfileSegments(profile)
+            getOrCreatePreviewSoundPlayer().playPreview(
+                this@SettingsActivity,
+                profile,
+                remotePrefs.soundVolume,
+                getSystemService(AUDIO_SERVICE) as? AudioManager
+            )
+        }
+        soundProfileSegments = soundProfSegs
+        updateSoundProfileSegments(remotePrefs.soundProfile)
+        soundOptionsContainer.addView(soundProfSegView)
+
+        val soundVolHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(12)
+            }
+        }
+        soundVolHeader.addView(TextView(this).apply {
+            text = "Sound volume"
+            textSize = 13f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextColor(colOnSurfaceVariant)
+            setPadding(dp(2), 0, 0, 0)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        soundVolumeChip = createChip(
+            "${snapSoundVolume(remotePrefs.soundVolume)}%",
+            colPrimaryContainer,
+            colOnPrimaryContainer
+        ).apply {
+            typeface = Typeface.MONOSPACE
+        }
+        soundVolHeader.addView(soundVolumeChip)
+        soundOptionsContainer.addView(soundVolHeader)
+
+        soundVolumeSlider = Slider(this).apply {
+            valueFrom = KeyboardPrefs.MIN_SOUND_VOLUME.toFloat()
+            valueTo = KeyboardPrefs.MAX_SOUND_VOLUME.toFloat()
+            stepSize = 5f
+            value = snapSoundVolume(remotePrefs.soundVolume).toFloat()
+            addOnChangeListener { _, newValue, fromUser ->
+                val v = newValue.roundToInt()
+                soundVolumeChip.text = "${v}%"
+                if (fromUser && !isSyncingUi) {
+                    remotePrefs.soundVolume = v
+                }
+            }
+            addOnSliderTouchListener(@SuppressLint("RestrictedApi") object : Slider.OnSliderTouchListener {
+                override fun onStartTrackingTouch(slider: Slider) = Unit
+
+                override fun onStopTrackingTouch(slider: Slider) {
+                    if (!isSyncingUi) {
+                        val v = slider.value.roundToInt()
+                        remotePrefs.soundVolume = v
+                        getOrCreatePreviewSoundPlayer().playPreview(
+                            this@SettingsActivity,
+                            remotePrefs.soundProfile,
+                            v,
+                            getSystemService(AUDIO_SERVICE) as? AudioManager
+                        )
+                    }
+                }
+            })
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(2)
+            }
+        }
+        soundOptionsContainer.addView(soundVolumeSlider)
+        body.addView(soundOptionsContainer)
 
         return card
     }
@@ -1874,6 +2028,13 @@ class SettingsActivity : AppCompatActivity() {
         return snapped.coerceIn(KeyboardPrefs.MIN_LONG_PRESS_MS, KeyboardPrefs.MAX_LONG_PRESS_MS)
     }
 
+    private fun snapSoundVolume(volume: Int): Int {
+        val clamped = volume.coerceIn(KeyboardPrefs.MIN_SOUND_VOLUME, KeyboardPrefs.MAX_SOUND_VOLUME)
+        val offset = clamped - KeyboardPrefs.MIN_SOUND_VOLUME
+        val snapped = ((offset + 2) / 5) * 5 + KeyboardPrefs.MIN_SOUND_VOLUME
+        return snapped.coerceIn(KeyboardPrefs.MIN_SOUND_VOLUME, KeyboardPrefs.MAX_SOUND_VOLUME)
+    }
+
     private fun refreshRamMonitor() {
         val stats = remotePrefs.getImeMemoryStats()
         val hasReading = stats.totalPssKb > 0
@@ -1987,6 +2148,7 @@ class SettingsActivity : AppCompatActivity() {
             updateOneHandedSegments(remotePrefs.oneHandedMode)
             updateClipAutoClearSegments(remotePrefs.clipboardAutoClearMinutes)
             updateHapticStrengthSegments(remotePrefs.hapticStrength, remotePrefs.hapticEnabled)
+            updateSoundProfileSegments(remotePrefs.soundProfile)
 
             val snappedH = snapHeightToStep(remotePrefs.keyboardHeightDp)
             heightValueChip.text = "$snappedH dp"
@@ -1998,6 +2160,12 @@ class SettingsActivity : AppCompatActivity() {
             longPressDelayChip.text = "$snappedDelay ms"
             if (longPressDelaySlider.value.roundToInt() != snappedDelay) {
                 longPressDelaySlider.value = snappedDelay.toFloat()
+            }
+
+            val snappedVol = snapSoundVolume(remotePrefs.soundVolume)
+            soundVolumeChip.text = "${snappedVol}%"
+            if (soundVolumeSlider.value.roundToInt() != snappedVol) {
+                soundVolumeSlider.value = snappedVol.toFloat()
             }
 
             viToneValueView.text = if (remotePrefs.vietnameseModernTone) {
@@ -2013,6 +2181,8 @@ class SettingsActivity : AppCompatActivity() {
             switchAutoCaps.isChecked = remotePrefs.autoCapsEnabled
             switchDoubleSpace.isChecked = remotePrefs.doubleSpacePeriodEnabled
             switchSmartPunct.isChecked = remotePrefs.smartPunctuationEnabled
+            switchBackspaceRecompose.isChecked = remotePrefs.backspaceRecomposeEnabled
+            switchDynamicHitbox.isChecked = remotePrefs.dynamicHitboxEnabled
             switchClipboard.isChecked = remotePrefs.clipboardEnabled
             clipAutoClearContainer.visibility = if (remotePrefs.clipboardEnabled) View.VISIBLE else View.GONE
 
@@ -2035,6 +2205,7 @@ class SettingsActivity : AppCompatActivity() {
 
             switchHaptic.isChecked = remotePrefs.hapticEnabled
             switchSound.isChecked = remotePrefs.soundEnabled
+            soundOptionsContainer.visibility = if (remotePrefs.soundEnabled) View.VISIBLE else View.GONE
             switchAggressiveStandbyTrim.isChecked = remotePrefs.aggressiveStandbyTrimEnabled
         } finally {
             isSyncingUi = false
@@ -2092,6 +2263,16 @@ class SettingsActivity : AppCompatActivity() {
         val idx = levels.indexOf(strength).let { if (it >= 0) it else 1 }
         hapticStrengthContainer.alpha = if (hapticOn) 1f else 0.42f
         updateSegmentedControl(hapticStrengthSegments, idx, enabled = hapticOn)
+    }
+
+    private fun updateSoundProfileSegments(profile: Int) {
+        val profiles = intArrayOf(
+            KeyboardPrefs.SOUND_PROFILE_SOFT,
+            KeyboardPrefs.SOUND_PROFILE_THOCK,
+            KeyboardPrefs.SOUND_PROFILE_POP
+        )
+        val idx = profiles.indexOf(profile).let { if (it >= 0) it else 0 }
+        updateSegmentedControl(soundProfileSegments, idx, enabled = true)
     }
 
     private fun updateIndividualKeysSummary() {
