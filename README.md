@@ -57,18 +57,19 @@ Measured using `adb shell dumpsys meminfo com.truelight.ime` with the signed **R
 - **One-Handed Mode (Left / Right):** Shrinks the keyboard to ~82% width with pure-vector side-gutter controls to flip sides or expand back to full width.
 - **Smart Typing:** Auto-capitalization, double-space period (`. `), smart punctuation, selection-safe & emoji-grapheme-safe Backspace, subtle 95ms zero-allocation tap animation, and wide editor compatibility (Chrome/WebView, Flutter, Unity, chat apps).
 
-### Multi-Language Support (100% Offline)
-Defaults to **English (US)**. Enable or switch languages anytime in Settings:
+### Multi-Language Support & Downloadable Language Packs (100% Offline Typing)
+Defaults to **English (US)** with 8 built-in languages plus an on-demand **Language Packs Store** (`Settings → Typing → Language Packs`) offering **10 downloadable `.tlpack` starter packs** (with SHA-256 verification and offline `.tlpack` import via Android Storage Access Framework — **0 KB** extra APK or RAM overhead when unused):
 
 | Language | Input Method / Layout | Highlights |
 | :--- | :--- | :--- |
 | **English (US)** *(default)* | QWERTY | Offline suggestions & auto-correct with Backspace Undo |
-| **Vietnamese** | **Telex** & **VNI** | Phonotactics validation, Old (`hòa, thúy`) & Modern (`hoà, thuý`) tone styles, English auto-restore (`window`, `work`, `chrome`), compound `ua+w` & `ww → w` accuracy, VNI alphanumeric guard (`v1`, `mp3`, `h2o`) |
+| **Vietnamese** | **Telex** & **VNI** | Free-order Vietnamese Telex (`toio → tôi`, `neues → nếu`, `dduwongf → đường`, `hofcj → học`, Backspace recovery), phonotactics validation, Old (`hòa, thúy`) & Modern (`hoà, thuý`) tone styles, English auto-restore (`window`, `work`, `chrome`), compound `ua+w` & `ww → w` accuracy, VNI alphanumeric guard (`v1`, `mp3`, `h2o`) |
 | **French** | AZERTY | Long-press accented character popups |
 | **German** | QWERTZ | Long-press umlaut/accented character popups |
 | **Spanish** | QWERTY (`ñ`) | Long-press accented character popups |
 | **Russian** | Cyrillic (ЙЦУКЕН) | Full Cyrillic layout |
 | **Korean** | 2-Bulsik Hangul | Built-in Hangul Jamo composition automaton |
+| **Downloadable Packs (`.tlpack`)** | 10 Starter Packs (Europe / Asia / Middle East) | On-demand download with SHA-256 verification or offline `.tlpack` import; optional packed dictionaries |
 
 ### Lightweight Suggestions & Auto-Correct
 - **2 independent toggles:**
@@ -123,7 +124,7 @@ True Light supports **Android 5.0 (API 21)** through **Android 16+ (API 36+)** w
 - **CI-Enforced Isolation:** Every commit and release runs an automated static audit verifying that the main IME process (`TrueLightIME.kt`, `engine/`, `bridge/`, `ui/`, `emoji/`, `suggest/`, `clipboard/`, `lang/`, `config/`) has **zero** networking (`java.net`, `javax.net`, `okhttp`) and **zero** AndroidX/Material imports.
 - **Permissions Explained:**
   - `VIBRATE` — Optional keypress haptic feedback.
-  - `INTERNET` & `REQUEST_INSTALL_PACKAGES` — Used **only** inside the isolated `:settings` process when you manually tap **Check for Updates** (verified with `SHA-256` before installation).
+  - `INTERNET` & `REQUEST_INSTALL_PACKAGES` — Used **only** inside the isolated `:settings` process when you manually tap **Check for Updates** or download optional `.tlpack` language packs (verified with `SHA-256`).
 
 ---
 

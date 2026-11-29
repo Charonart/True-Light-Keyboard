@@ -4,6 +4,19 @@ All notable changes to **True Light Keyboard** are documented in this file.
 
 ---
 
+## [1.5.0] — 2026-11-29
+
+### New
+- **Downloadable `.tlpack` Language Packs Store**: Browse and install 10 downloadable starter language packs (European, Asian, and Middle Eastern layouts with optional offline dictionaries) directly from **Settings → Typing → Language Packs**, with SHA-256 verification and offline `.tlpack` file import via Android Storage Access Framework — adding **0 KB** extra APK or RAM overhead when unused.
+
+### Improved
+- **Free-Order Vietnamese Telex Engine**: Supports end-of-word circumflex (`toio → tôi`, `neues → nếu`), single-`w` `ưo → ươ` (`dduwongf → đường`), checked-syllable tone correction (`hofcj → học`), and Backspace recovery.
+
+### Fixed
+- **Async Cursor-Selection Protection**: Prevents fast-typed Vietnamese words from splitting mid-word in chat and browser apps when `onUpdateSelection` callbacks arrive asynchronously.
+
+---
+
 ## [1.4.1] — 2026-11-25
 
 ### Fixed

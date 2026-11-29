@@ -1,6 +1,7 @@
 package com.truelight.ime.suggest
 
 import android.content.Context
+import com.truelight.ime.lang.LanguagePackManager
 import java.io.BufferedReader
 import java.io.File
 import java.io.InputStreamReader
@@ -14,8 +15,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * Loading priority for a language dictKey (e.g. "en", "vi", "fr"):
  *  1. Offline imported dictionary pack in filesDir/dicts/<dictKey>.txt (user-imported via SAF)
- *  2. Bundled starter asset in assets/dicts/<dictKey>.txt (if present)
- *  3. User-learned words in filesDir/user_dict_<dictKey>.txt (always merged)
+ *  2. Installed downloadable language pack dictionary in filesDir/lang_packs/<id>/dict.txt
+ *  3. Bundled starter asset in assets/dicts/<dictKey>.txt (if present)
+ *  4. User-learned words in filesDir/user_dict_<dictKey>.txt (always merged)
  *
  * All user dictionary persistence runs asynchronously on a single daemon background thread
  * with write coalescing so Spacebar never blocks on disk I/O.
@@ -81,15 +83,26 @@ class CompactDictionary {
             } catch (_: Exception) {
             }
         } else {
-            // 2. Fallback to bundled starter asset if available
-            try {
-                context.assets.open("dicts/$dictKey.txt").use { stream ->
-                    BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { reader ->
+            // 2. Check installed downloadable language pack dictionary
+            val packDictFile = LanguagePackManager.findPackDictFile(context, dictKey)
+            if (packDictFile != null && packDictFile.exists() && packDictFile.canRead()) {
+                try {
+                    packDictFile.bufferedReader(Charsets.UTF_8).use { reader ->
                         parseWordList(reader, merged, baseFreq = 10000)
                     }
+                } catch (_: Exception) {
                 }
-            } catch (_: Exception) {
-                // Language has no bundled asset; will still work with user-learned words
+            } else {
+                // 3. Fallback to bundled starter asset if available
+                try {
+                    context.assets.open("dicts/$dictKey.txt").use { stream ->
+                        BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { reader ->
+                            parseWordList(reader, merged, baseFreq = 10000)
+                        }
+                    }
+                } catch (_: Exception) {
+                    // Language has no bundled asset; will still work with user-learned words
+                }
             }
         }
 

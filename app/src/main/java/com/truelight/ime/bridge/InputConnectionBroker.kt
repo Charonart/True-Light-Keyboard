@@ -30,6 +30,8 @@ class InputConnectionBroker {
 
     companion object {
         private const val DOUBLE_SPACE_WINDOW_MS = 400L
+        /** Grace window for stale async onUpdateSelection callbacks from prior IME edits. */
+        private const val ASYNC_SELECTION_GRACE_MS = 220L
     }
 
     private var inputConnection: InputConnection? = null
@@ -42,12 +44,111 @@ class InputConnectionBroker {
     private var lastCommittedFromSuggestion = false
     private var lastSpaceTimeMs = 0L
 
+    // Async composing-span race protection (prevents mid-word splits in Zalo/Messenger/Chrome)
+    private var lastImeEditUptimeMs = 0L
+    private var composingSessionConfirmed = false
+
     fun updateTarget(ic: InputConnection?, info: EditorInfo?) {
         this.inputConnection = ic
         this.editorInfo = info
         isDirectDispatchMode = (info == null || info.inputType == InputType.TYPE_NULL)
         lastCommittedFromSuggestion = false
         lastSpaceTimeMs = 0L
+        lastImeEditUptimeMs = 0L
+        composingSessionConfirmed = false
+    }
+
+    /**
+     * Evaluates an asynchronous [android.inputmethodservice.InputMethodService.onUpdateSelection]
+     * callback and returns `true` ONLY when the engine should genuinely reset its composing word.
+     *
+     * Prevents mid-word splits caused by:
+     * 1. Delayed `candidatesStart == -1` callbacks from a preceding Space/finishComposingText arriving
+     *    right after the user already started typing the next word.
+     * 2. Editors (Zalo, Messenger, Chrome/WebView) transiently stripping the composing underline span
+     *    while the cursor is still right at the end of the active composing word.
+     */
+    fun shouldResetOnSelectionUpdate(
+        newSelStart: Int,
+        newSelEnd: Int,
+        candidatesStart: Int,
+        candidatesEnd: Int,
+        composingText: String
+    ): Boolean {
+        if (composingText.isEmpty()) {
+            composingSessionConfirmed = false
+            return false
+        }
+
+        // Active text selection always terminates composing
+        if (newSelStart != newSelEnd) {
+            composingSessionConfirmed = false
+            return true
+        }
+
+        val now = SystemClock.uptimeMillis()
+        val withinGrace = lastImeEditUptimeMs > 0L && (now - lastImeEditUptimeMs) < ASYNC_SELECTION_GRACE_MS
+
+        if (candidatesStart >= 0 && candidatesEnd >= 0) {
+            composingSessionConfirmed = true
+            if (newSelStart == candidatesEnd) {
+                return false
+            }
+            // During fast typing, a 1-keystroke-behind callback can report cursor slightly behind/ahead
+            // of the latest composing span; ignore if still inside grace window and text matches.
+            if (withinGrace && doesTextBeforeCursorMatch(composingText)) {
+                return false
+            }
+            composingSessionConfirmed = false
+            return true
+        }
+
+        // candidatesStart < 0 && candidatesEnd < 0 (editor reports no active composing span)
+        // 1. Stale callback from Space/commit before this word's first setComposingText was confirmed:
+        if (!composingSessionConfirmed && withinGrace) {
+            return false
+        }
+
+        // 2. Editor transiently dropped the composing span while cursor is still right after our word:
+        if (newSelStart >= composingText.length && doesTextBeforeCursorMatch(composingText)) {
+            if (withinGrace) {
+                return false
+            }
+            val ic = inputConnection
+            if (ic != null) {
+                val reattached = try {
+                    lastImeEditUptimeMs = SystemClock.uptimeMillis()
+                    ic.setComposingRegion(newSelStart - composingText.length, newSelStart)
+                } catch (_: Exception) {
+                    false
+                }
+                if (reattached) {
+                    composingSessionConfirmed = true
+                    return false
+                }
+            }
+        }
+
+        composingSessionConfirmed = false
+        return true
+    }
+
+    private fun doesTextBeforeCursorMatch(expected: String): Boolean {
+        val ic = inputConnection ?: return false
+        if (expected.isEmpty()) return false
+        return try {
+            val before = ic.getTextBeforeCursor(expected.length, 0)
+            before != null && before.length == expected.length && before.toString() == expected
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun markImeEdit(composingEnded: Boolean = false) {
+        lastImeEditUptimeMs = SystemClock.uptimeMillis()
+        if (composingEnded) {
+            composingSessionConfirmed = false
+        }
     }
 
     fun isDirectDispatch(): Boolean = isDirectDispatchMode
@@ -75,12 +176,15 @@ class InputConnectionBroker {
         var success = false
         withBatchEdit {
             try {
+                markImeEdit(composingEnded = text.isEmpty())
                 success = ic.setComposingText(text, newCursorPosition)
                 if (!success) {
                     // Transient fallback for this call only (do NOT permanently latch direct dispatch)
+                    markImeEdit(composingEnded = true)
                     ic.commitText(text, newCursorPosition)
                 }
             } catch (_: Exception) {
+                markImeEdit(composingEnded = true)
                 ic.commitText(text, newCursorPosition)
                 success = false
             }
@@ -92,6 +196,7 @@ class InputConnectionBroker {
         val ic = inputConnection ?: return false
         var success = false
         withBatchEdit {
+            markImeEdit(composingEnded = true)
             success = ic.finishComposingText()
         }
         return success
@@ -103,6 +208,7 @@ class InputConnectionBroker {
         lastSpaceTimeMs = 0L
         var success = false
         withBatchEdit {
+            markImeEdit(composingEnded = true)
             success = ic.commitText(text, newCursorPosition)
         }
         return success
@@ -197,6 +303,7 @@ class InputConnectionBroker {
     fun commitSuggestion(word: String, engine: InputEngine, suggestionManager: SuggestionManager?): Boolean {
         val ic = inputConnection ?: return false
         withBatchEdit {
+            markImeEdit(composingEnded = true)
             if (isDirectDispatchMode) {
                 ic.commitText("$word ", 1)
             } else {
@@ -231,13 +338,15 @@ class InputConnectionBroker {
 
         withBatchEdit {
             if (engine.length() > 0) {
-                val typed = engine.getComposingText()
+                val rawComposing = engine.getComposingText()
+                val typed = engine.finalizeWord()
                 val replacement = if (!isDirectDispatchMode) {
                     suggestionManager?.getAutoCorrectReplacement(typed)
                 } else {
                     null
                 }
 
+                markImeEdit(composingEnded = true)
                 if (replacement != null && replacement != typed) {
                     ic.setComposingText(replacement, 1)
                     ic.finishComposingText()
@@ -247,6 +356,9 @@ class InputConnectionBroker {
                     suggestionManager?.recordUndo(typed, replacement, " ")
                     suggestionManager?.learnCommittedWord(replacement)
                 } else {
+                    if (typed != rawComposing && !isDirectDispatchMode) {
+                        ic.setComposingText(typed, 1)
+                    }
                     ic.finishComposingText()
                     engine.reset()
                     ic.commitText(" ", 1)
@@ -267,12 +379,14 @@ class InputConnectionBroker {
                     if (before != null && before.length == 2 &&
                         before[1] == ' ' && before[0].isLetterOrDigit()
                     ) {
+                        markImeEdit(composingEnded = true)
                         ic.deleteSurroundingText(1, 0)
                         ic.commitText(". ", 1)
                         lastSpaceTimeMs = 0L
                         return@withBatchEdit
                     }
                 }
+                markImeEdit(composingEnded = true)
                 ic.commitText(" ", 1)
                 lastSpaceTimeMs = now
             }
@@ -297,11 +411,13 @@ class InputConnectionBroker {
             if (engine.length() > 0) {
                 engine.handleBackspace()
                 if (engine.isEmpty()) {
+                    markImeEdit(composingEnded = true)
                     ic.setComposingText("", 0)
                     ic.finishComposingText()
                     suggestionManager?.clearSuggestions()
                 } else {
                     val text = engine.getComposingText()
+                    markImeEdit(composingEnded = false)
                     ic.setComposingText(text, 1)
                     suggestionManager?.updateForWord(text)
                 }
@@ -355,6 +471,7 @@ class InputConnectionBroker {
 
         withBatchEdit {
             if (engine.length() > 0) {
+                markImeEdit(composingEnded = true)
                 ic.setComposingText("", 0)
                 ic.finishComposingText()
                 engine.reset()
@@ -482,7 +599,12 @@ class InputConnectionBroker {
 
         withBatchEdit {
             if (engine.length() > 0) {
-                val typed = engine.getComposingText()
+                val rawComposing = engine.getComposingText()
+                val typed = engine.finalizeWord()
+                markImeEdit(composingEnded = true)
+                if (typed != rawComposing && !isDirectDispatchMode) {
+                    ic.setComposingText(typed, 1)
+                }
                 ic.finishComposingText()
                 engine.reset()
                 suggestionManager?.learnCommittedWord(typed)
@@ -541,7 +663,12 @@ class InputConnectionBroker {
 
         withBatchEdit {
             if (engine.length() > 0) {
-                val typed = engine.getComposingText()
+                val rawComposing = engine.getComposingText()
+                val typed = engine.finalizeWord()
+                markImeEdit(composingEnded = true)
+                if (typed != rawComposing && !isDirectDispatchMode) {
+                    ic.setComposingText(typed, 1)
+                }
                 ic.finishComposingText()
                 engine.reset()
                 suggestionManager?.learnCommittedWord(typed)

@@ -26,12 +26,16 @@ class TelexFsmEngine : InputEngine {
     private val buffer = CharArray(MAX_WORD_LENGTH)
     private var bufferLength = 0
 
-    // Raw keystrokes recorded for the current composing word (for auto-restore)
+    // Raw keystrokes recorded for the current composing word (for auto-restore & replay on Backspace)
     private val rawKeys = CharArray(MAX_WORD_LENGTH)
     private var rawLength = 0
+    private val replayScratch = CharArray(MAX_WORD_LENGTH)
 
     // Marks buffer indices where 'ư'/'Ư' originated from standalone 'w'/'W' (not 'u' + 'w')
     private val standaloneWFlags = BooleanArray(MAX_WORD_LENGTH)
+
+    // Index of an 'ơ'/'Ơ' that was auto-inferred from 'ưo' + coda/glide (so a muscle-memory 'w' confirms it)
+    private var autoHornedOIndex = -1
 
     // Preallocated vowel index scratch array for zero-allocation tone placement
     private val vowelIndicesScratch = IntArray(8)
@@ -44,6 +48,7 @@ class TelexFsmEngine : InputEngine {
     // Tracks whether any Telex transformation has happened & whether raw-restore is latched
     private var hasTransformed: Boolean = false
     private var isRawRestored: Boolean = false
+    private var wasExplicitRevert: Boolean = false
 
     private val cachedResult = InputEngine.StepResult()
     private val stringBuilder = StringBuilder(MAX_WORD_LENGTH)
@@ -53,10 +58,10 @@ class TelexFsmEngine : InputEngine {
      * Returns cached StepResult with updated composing text.
      */
     override fun processChar(c: Char): InputEngine.StepResult {
-        // If not a letter, finalize word
+        // If not a letter, finalize word (runs commit-time phonotactic check e.g. checked-syllable tones)
         if (!c.isLetter()) {
             cachedResult.consumed = false
-            cachedResult.text = getComposingText()
+            cachedResult.text = finalizeWord()
             cachedResult.isWordTerminated = true
             reset()
             return cachedResult
@@ -104,29 +109,21 @@ class TelexFsmEngine : InputEngine {
                     lastToneKey = '\u0000'
                     lastKeyWasTone = false
                     isRawRestored = true
+                    wasExplicitRevert = true
                 } else {
                     // Non-adjacent repeat tone key (e.g. uses, roses, loses) -> auto-restore raw word
                     restoreRawKeys()
                 }
                 return finishStep()
             } else if (hasAnyVowel() && isSingleVnSyllableShape()) {
-                // Prevent a non-adjacent second different tone key from hijacking incomplete
-                // vowel prefixes in English words (e.g. "user" -> u + s + e + r, "cursor").
-                val blockSecondTone = autoRestoreEnabled &&
-                    currentTone != VietnameseCharMap.TONE_NONE &&
-                    !lastKeyWasTone &&
-                    !VietnamesePhonotactics.isCompleteVietnameseSyllable(buffer, bufferLength)
-
-                if (!blockSecondTone) {
-                    val success = applyToneToBestVowel(tone)
-                    if (success) {
-                        currentTone = tone
-                        lastToneKey = lower
-                        lastKeyWasTone = true
-                        hasTransformed = true
-                        maybeAutoRestore()
-                        return finishStep()
-                    }
+                val success = applyToneToBestVowel(tone)
+                if (success) {
+                    currentTone = tone
+                    lastToneKey = lower
+                    lastKeyWasTone = true
+                    hasTransformed = true
+                    maybeAutoRestore()
+                    return finishStep()
                 }
             }
         }
@@ -145,6 +142,7 @@ class TelexFsmEngine : InputEngine {
             } else if (modResult == MOD_REVERTED) {
                 lastKeyWasTone = false
                 isRawRestored = true
+                wasExplicitRevert = true
                 if (currentTone != VietnameseCharMap.TONE_NONE) {
                     applyToneToBestVowel(currentTone)
                 }
@@ -153,6 +151,11 @@ class TelexFsmEngine : InputEngine {
         }
 
         // 4. Default: append character directly (keep lastToneKey active while currentTone != TONE_NONE)
+        // Standard free-order auto-compound: 'ưo' (from real 'u' + 'w', NOT standalone 'w') followed by
+        // a Vietnamese coda ('c','m','n','p','t') or off-glide ('i','u') automatically becomes 'ươ'
+        // (e.g. dduwongf -> đường, dduwocj -> được, nguwoif -> người, huwou -> hươu).
+        tryAutoCompleteUoHorn(lower)
+
         appendChar(c)
         lastKeyWasTone = false
 
@@ -181,11 +184,34 @@ class TelexFsmEngine : InputEngine {
         if (bufferLength == 0) {
             reset()
         } else if (isRawRestored) {
-            rawLength = bufferLength
-            for (i in 0 until bufferLength) {
-                rawKeys[i] = buffer[i]
+            if (!wasExplicitRevert) {
+                // Word had been auto-restored (e.g. accidental typo 'k' in "vieetjk"):
+                // replay remaining raw keys so deleting the typo immediately restores Vietnamese!
+                val newRawLen = (rawLength - 1).coerceAtLeast(0)
+                for (i in 0 until newRawLen) {
+                    replayScratch[i] = rawKeys[i]
+                }
+                reset()
+                for (i in 0 until newRawLen) {
+                    processChar(replayScratch[i])
+                }
+            } else {
+                // Explicit Telex escape (e.g. "toass" -> "toas") followed by Backspace -> "toa":
+                // unlock Telex so subsequent typing works normally instead of staying stuck.
+                rawLength = bufferLength
+                for (i in 0 until bufferLength) {
+                    rawKeys[i] = buffer[i]
+                }
+                isRawRestored = false
+                wasExplicitRevert = false
+                autoHornedOIndex = -1
+                recalcCurrentTone()
+                recalcHasTransformed()
             }
         } else {
+            if (autoHornedOIndex >= bufferLength) {
+                autoHornedOIndex = -1
+            }
             removeLastMatchingRawKey(deletedChar, wasStandaloneW)
             // Re-evaluate tone from remaining characters
             recalcCurrentTone()
@@ -209,6 +235,15 @@ class TelexFsmEngine : InputEngine {
         return stringBuilder.toString()
     }
 
+    override fun finalizeWord(): String {
+        if (autoRestoreEnabled && hasTransformed && !isRawRestored && bufferLength > 0) {
+            if (!VietnamesePhonotactics.isCompleteVietnameseSyllable(buffer, bufferLength)) {
+                restoreRawKeys()
+            }
+        }
+        return getComposingText()
+    }
+
     override fun length(): Int = bufferLength
 
     override fun isEmpty(): Boolean = bufferLength == 0
@@ -219,11 +254,13 @@ class TelexFsmEngine : InputEngine {
         }
         bufferLength = 0
         rawLength = 0
+        autoHornedOIndex = -1
         currentTone = VietnameseCharMap.TONE_NONE
         lastToneKey = '\u0000'
         lastKeyWasTone = false
         hasTransformed = false
         isRawRestored = false
+        wasExplicitRevert = false
     }
 
     private fun finishStep(): InputEngine.StepResult {
@@ -247,10 +284,40 @@ class TelexFsmEngine : InputEngine {
             standaloneWFlags[i] = false
         }
         bufferLength = len
+        autoHornedOIndex = -1
         currentTone = VietnameseCharMap.TONE_NONE
         lastToneKey = '\u0000'
         lastKeyWasTone = false
         isRawRestored = true
+        wasExplicitRevert = false
+    }
+
+    /**
+     * Standard free-order auto-compound for `ưo` -> `ươ`:
+     * When buffer ends with `ư` (from real `u` + `w`, NOT standalone `w`) + `o` and the next
+     * key is a valid Vietnamese coda starter (`c, m, n, p, t`) or glide (`i, u`), automatically
+     * horn the `o` -> `ơ` (e.g. `dduwongf` -> `đường`, `dduwocj` -> `được`, `nguwoif` -> `người`,
+     * `huwou` -> `hươu`). English `won`/`world` are untouched because `w` sets `standaloneWFlags`.
+     */
+    private fun tryAutoCompleteUoHorn(nextLower: Char) {
+        if (bufferLength < 2) return
+        val isCodaOrGlide = nextLower == 'c' || nextLower == 'm' || nextLower == 'n' ||
+            nextLower == 'p' || nextLower == 't' || nextLower == 'i' || nextLower == 'u'
+        if (!isCodaOrGlide) return
+
+        val uIdx = bufferLength - 2
+        val oIdx = bufferLength - 1
+        if (standaloneWFlags[uIdx]) return
+        if (VietnameseCharMap.getVowelRow(buffer[uIdx]) == 10 &&
+            VietnameseCharMap.getVowelRow(buffer[oIdx]) == 6
+        ) {
+            val hornedO = VietnameseCharMap.transformVowel(buffer[oIdx], 'w')
+            if (hornedO != null) {
+                buffer[oIdx] = hornedO
+                autoHornedOIndex = oIdx
+                hasTransformed = true
+            }
+        }
     }
 
     private fun removeLastMatchingRawKey(deletedChar: Char, wasStandaloneW: Boolean) {
@@ -594,6 +661,26 @@ class TelexFsmEngine : InputEngine {
                     }
                 }
 
+                // Handle triphthong 'uou' + 'w' -> 'ươu' (hươu, rượu, bướu, khướu)
+                if (row == 9 && i >= 2 &&
+                    VietnameseCharMap.getVowelRow(buffer[i - 1]) == 6 &&
+                    VietnameseCharMap.getVowelRow(buffer[i - 2]) == 9
+                ) {
+                    val isAfterQ = i >= 3 && buffer[i - 3].lowercaseChar() == 'q'
+                    if (!isAfterQ) {
+                        val transformedU = VietnameseCharMap.transformVowel(buffer[i - 2], 'w')
+                        val transformedO = VietnameseCharMap.transformVowel(buffer[i - 1], 'w')
+                        if (transformedU != null && transformedO != null) {
+                            buffer[i - 2] = transformedU
+                            buffer[i - 1] = transformedO
+                            standaloneWFlags[i - 2] = false
+                            standaloneWFlags[i - 1] = false
+                            autoHornedOIndex = -1
+                            return MOD_APPLIED
+                        }
+                    }
+                }
+
                 // Never transform 'u' inside onset 'qu' into 'ư' (e.g. quw must not become qư)
                 if (row == 9 && i > 0 && buffer[i - 1].lowercaseChar() == 'q') {
                     continue
@@ -604,11 +691,18 @@ class TelexFsmEngine : InputEngine {
                 if (transformed != null) {
                     buffer[i] = transformed
                     standaloneWFlags[i] = false
+                    if (i == autoHornedOIndex) autoHornedOIndex = -1
                     return MOD_APPLIED
                 }
 
                 // Revert only vowels that were created by 'w' (ă=1, ơ=8, ư=10)
                 if (row == 1 || row == 8 || row == 10) {
+                    // If 'ơ' was auto-inferred from 'ưo' + coda/glide (e.g. dduwongwf),
+                    // the first explicit 'w' confirms it instead of reverting.
+                    if (row == 8 && i == autoHornedOIndex) {
+                        autoHornedOIndex = -1
+                        return MOD_APPLIED
+                    }
                     // Standalone 'ư' + 'w' -> direct 'w' (ww -> w, WW -> W, nhww -> nhw)
                     if (row == 10 && standaloneWFlags[i]) {
                         buffer[i] = if (ch.isUpperCase()) 'W' else 'w'
@@ -672,7 +766,14 @@ class TelexFsmEngine : InputEngine {
             else -> return MOD_NONE
         }
 
-        // Scan backwards, stopping if we hit an intervening different vowel or non-Vietnamese coda consonant
+        // Only allow circumflex transform within a single contiguous Vietnamese syllable shape
+        // (prevents corrupting multi-syllable foreign words like "camera", "tomato", "pokemon").
+        if (!isSingleVnSyllableShape()) return MOD_NONE
+
+        // Free-order scan backwards: traverse valid coda consonants and fellow vowels in the SAME
+        // contiguous vowel cluster (enabling toio -> tôi, roiof -> rồi, caua -> câu, thaysa -> thấy,
+        // neues -> nếu, yeue -> yêu, hieuer -> hiểu, chuoios -> chuối, tuanaf -> tuần).
+        var passedVowelCluster = false
         for (i in bufferLength - 1 downTo 0) {
             val ch = buffer[i]
             val row = VietnameseCharMap.getVowelRow(ch)
@@ -691,11 +792,12 @@ class TelexFsmEngine : InputEngine {
                     return MOD_REVERTED
                 }
             } else if (row >= 0) {
-                // Intervening different vowel (e.g. "camera", "pokemon", "tomato") -> stop!
-                break
-            } else if (!VietnamesePhonotactics.isValidCodaChar(ch)) {
-                // Non-Vietnamese coda consonant (e.g. "here", "level", "java", "delete", "color") -> stop!
-                break
+                // Fellow vowel inside the same contiguous vowel cluster -> continue scanning
+                passedVowelCluster = true
+            } else {
+                // Consonant: stop once we cross the onset boundary or hit a non-VN coda (level, java, here)
+                if (passedVowelCluster) break
+                if (!VietnamesePhonotactics.isValidCodaChar(ch)) break
             }
         }
 

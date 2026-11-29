@@ -73,7 +73,10 @@ class VniFsmEngine : InputEngine {
                 if (modResult == MOD_APPLIED) {
                     if (autoRestoreEnabled &&
                         !VietnamesePhonotactics.isValidVietnamesePrefix(
-                            buffer, bufferLength, allowVniIntermediates = true
+                            buffer,
+                            bufferLength,
+                            allowVniIntermediates = true,
+                            checkStopCodaTone = true
                         )
                     ) {
                         // Roll back so the digit is not swallowed into an invalid syllable (e.g. "mat2")

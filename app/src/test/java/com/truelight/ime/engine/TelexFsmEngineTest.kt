@@ -258,4 +258,99 @@ class TelexFsmEngineTest {
         val afterSecondS = engine.processChar('s')
         assertEquals("toas", afterSecondS.text)
     }
+
+    @Test
+    fun testGboardFreeOrderCircumflexAndCompoundUo() {
+        engine.autoRestoreEnabled = true
+        engine.modernTonePlacement = false
+
+        val freeOrderCases = listOf(
+            // Free-order circumflex after second vowel
+            "toio" to "tôi",
+            "roiof" to "rồi",
+            "ngoiof" to "ngồi",
+            "noios" to "nối",
+            "caua" to "câu",
+            "thaysa" to "thấy",
+            "thayas" to "thấy",
+            "ddayas" to "đấy",
+            "dayasd" to "đấy",
+            "neues" to "nếu",
+            "neuse" to "nếu",
+            "ddeufe" to "đều",
+            "yeue" to "yêu",
+            "hieuer" to "hiểu",
+            "hieure" to "hiểu",
+            "kieuer" to "kiểu",
+            "chuoios" to "chuối",
+            "chuoiso" to "chuối",
+            "buoior" to "buổi",
+            "cuoios" to "cuối",
+            "quaya" to "quây",
+            "tuanaf" to "tuần",
+            "tuafna" to "tuần",
+            "vietje" to "việt",
+            "nguyexne" to "nguyễn",
+            "giengse" to "giếng",
+            // Gboard/UniKey single-'w' auto-compound ưo -> ươ
+            "dduwongf" to "đường",
+            "dduwongwf" to "đường",
+            "dduwowngf" to "đường",
+            "dduowngf" to "đường",
+            "dduongwf" to "đường",
+            "duongwfd" to "đường",
+            "dduwocj" to "được",
+            "truwongf" to "trường",
+            "nuwocs" to "nước",
+            "nguwoif" to "người",
+            "tuwoi" to "tươi",
+            "cuwoif" to "cười",
+            "huwou" to "hươu",
+            "ruwouj" to "rượu",
+            // Triphthong uou + w -> ươu
+            "ruoujw" to "rượu",
+            "huouw" to "hươu",
+            "buousw" to "bướu",
+            // Mid-word tone correction on checked syllables & incomplete intermediates
+            "hofcj" to "học",
+            "tiefngse" to "tiếng",
+            "nguosifw" to "người",
+            // Common Vietnamese 'đ' shorthands
+            "ddc" to "đc",
+            "ddt" to "đt",
+            "ddk" to "đk",
+            "ddh" to "đh",
+            // English protection still intact with commit-time validation
+            "won" to "won",
+            "world" to "world",
+            "cursor" to "cursor",
+            "users" to "users",
+            "username" to "username"
+        )
+        for ((input, expected) in freeOrderCases) {
+            assertEquals("Free-order Telex failed for '$input'", expected, typeWordWithSpace(input))
+        }
+    }
+
+    @Test
+    fun testBackspaceRecoversAfterAutoRestoreAndExplicitRevert() {
+        engine.autoRestoreEnabled = true
+
+        // 1. Typo triggers auto-restore -> Backspace deletes typo and replays Vietnamese cleanly
+        typeWord("vieetj")
+        assertEquals("việt", engine.getComposingText())
+        engine.processChar('k') // breaks VN phonotactics -> auto-restores to "vieetjk"
+        assertEquals("vieetjk", engine.getComposingText())
+        assertTrue(engine.handleBackspace())
+        assertEquals("việt", engine.getComposingText())
+
+        // 2. Explicit double-key escape -> Backspace unlocks Telex instead of staying stuck
+        typeWord("toass")
+        assertEquals("toas", engine.getComposingText())
+        assertTrue(engine.handleBackspace())
+        assertEquals("toa", engine.getComposingText())
+        engine.processChar('n')
+        engine.processChar('s')
+        assertEquals("toán", engine.getComposingText())
+    }
 }

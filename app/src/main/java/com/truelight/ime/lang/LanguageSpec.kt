@@ -1,5 +1,6 @@
 package com.truelight.ime.lang
 
+import android.content.Context
 import com.truelight.ime.engine.HangulEngine
 import com.truelight.ime.engine.InputEngine
 import com.truelight.ime.engine.SimpleWordEngine
@@ -28,7 +29,10 @@ class LanguageSpec(
     val rows: Array<Array<String>>,
     val shiftedRows: Array<Array<String>>? = null,
     val subLabels: Array<Array<String>>? = null,
-    val accentPopupMap: Map<Char, Array<String>> = emptyMap()
+    val accentPopupMap: Map<Char, Array<String>> = emptyMap(),
+    val isDownloadedPack: Boolean = false,
+    val packVersion: Int = 1,
+    val isRtl: Boolean = false
 ) {
     fun isVietnamese(): Boolean = engineType == EngineType.VI_TELEX || engineType == EngineType.VI_VNI
 
@@ -251,7 +255,7 @@ object LanguageRegistry {
         subLabels = STD_SUB_LABELS
     )
 
-    val ALL_LANGUAGES: List<LanguageSpec> = listOf(
+    val BUILT_IN_LANGUAGES: List<LanguageSpec> = listOf(
         EN_US,
         VI_TELEX,
         VI_VNI,
@@ -262,9 +266,51 @@ object LanguageRegistry {
         KO_HANGUL
     )
 
-    fun getById(id: String): LanguageSpec {
+    @Volatile
+    private var installedPacks: List<LanguageSpec> = emptyList()
+
+    @Volatile
+    private var packsLoaded: Boolean = false
+
+    val ALL_LANGUAGES: List<LanguageSpec>
+        get() {
+            val extra = installedPacks
+            if (extra.isEmpty()) return BUILT_IN_LANGUAGES
+            val seen = HashSet<String>(BUILT_IN_LANGUAGES.size + extra.size)
+            val combined = ArrayList<LanguageSpec>(BUILT_IN_LANGUAGES.size + extra.size)
+            for (lang in BUILT_IN_LANGUAGES) {
+                if (seen.add(lang.id)) combined.add(lang)
+            }
+            for (pack in extra) {
+                if (seen.add(pack.id)) combined.add(pack)
+            }
+            return combined
+        }
+
+    fun reloadInstalledPacks(context: Context): List<LanguageSpec> {
+        val loaded = LanguagePackManager.loadInstalledSpecs(context)
+        installedPacks = loaded
+        packsLoaded = true
+        return loaded
+    }
+
+    fun getAllAvailable(context: Context): List<LanguageSpec> {
+        if (!packsLoaded) {
+            reloadInstalledPacks(context)
+        }
+        return ALL_LANGUAGES
+    }
+
+    @JvmOverloads
+    fun getById(id: String, context: Context? = null): LanguageSpec {
         for (lang in ALL_LANGUAGES) {
             if (lang.id == id) return lang
+        }
+        if (context != null) {
+            reloadInstalledPacks(context)
+            for (lang in ALL_LANGUAGES) {
+                if (lang.id == id) return lang
+            }
         }
         return EN_US
     }

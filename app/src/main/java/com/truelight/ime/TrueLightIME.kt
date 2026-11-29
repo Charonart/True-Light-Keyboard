@@ -75,6 +75,7 @@ class TrueLightIME : InputMethodService(),
         clipboardManager.setEnabled(prefs.clipboardEnabled)
         clipboardManager.setAutoClearMinutes(prefs.clipboardAutoClearMinutes)
         prefs.prefs.registerOnSharedPreferenceChangeListener(this)
+        LanguageRegistry.reloadInstalledPacks(this)
         loadLanguageAndSuggestions()
     }
 
@@ -195,6 +196,12 @@ class TrueLightIME : InputMethodService(),
                 suggestionManager.forceReload()
                 keyboardView?.invalidate()
             }
+            KeyboardPrefs.KEY_PACKS_REVISION -> {
+                LanguageRegistry.reloadInstalledPacks(this)
+                loadLanguageAndSuggestions()
+                suggestionManager.forceReload()
+                applySettingsToView()
+            }
             KeyboardPrefs.KEY_HISTORY_REVISION -> {
                 keyboardView?.clearEmojiHistoryCache()
                 clipboardManager.clear(includePinned = true)
@@ -251,9 +258,15 @@ class TrueLightIME : InputMethodService(),
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
 
         if (activeEngine.length() > 0) {
-            val composingCleared = candidatesStart < 0 && candidatesEnd < 0
-            val cursorMovedOutside = newSelStart != candidatesEnd || newSelEnd != candidatesEnd
-            if (composingCleared || cursorMovedOutside) {
+            val composing = activeEngine.getComposingText()
+            if (broker.shouldResetOnSelectionUpdate(
+                    newSelStart = newSelStart,
+                    newSelEnd = newSelEnd,
+                    candidatesStart = candidatesStart,
+                    candidatesEnd = candidatesEnd,
+                    composingText = composing
+                )
+            ) {
                 broker.finishComposingText()
                 activeEngine.reset()
                 suggestionManager.clearSuggestions()
@@ -264,7 +277,7 @@ class TrueLightIME : InputMethodService(),
     }
 
     private fun loadLanguageAndSuggestions() {
-        val langSpec = LanguageRegistry.getById(prefs.activeLanguageId)
+        val langSpec = LanguageRegistry.getById(prefs.activeLanguageId, this)
         val modernTone = prefs.vietnameseModernTone
         val viAutoRestore = prefs.viAutoRestoreEnabled
 
@@ -411,7 +424,11 @@ class TrueLightIME : InputMethodService(),
             }
         } else {
             if (activeEngine.length() > 0) {
-                val typed = activeEngine.getComposingText()
+                val rawComposing = activeEngine.getComposingText()
+                val typed = activeEngine.finalizeWord()
+                if (typed != rawComposing && !broker.isDirectDispatch()) {
+                    broker.setComposingText(typed, 1)
+                }
                 broker.finishComposingText()
                 activeEngine.reset()
                 suggestionManager.learnCommittedWord(typed)

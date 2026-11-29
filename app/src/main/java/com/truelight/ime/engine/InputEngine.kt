@@ -22,6 +22,12 @@ interface InputEngine {
     fun processChar(c: Char): StepResult
     fun handleBackspace(): Boolean
     fun getComposingText(): String
+    /**
+     * Called right before committing the active word (Space, Enter, punctuation).
+     * Allows engines like Vietnamese Telex/VNI to run final syllable checks
+     * without prematurely disrupting mid-word typing.
+     */
+    fun finalizeWord(): String = getComposingText()
     fun length(): Int
     fun isEmpty(): Boolean
     fun reset()

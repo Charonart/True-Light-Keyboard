@@ -35,6 +35,7 @@ class KeyboardPrefs(context: Context) {
         const val KEY_CUSTOM_CSS = "custom_css"
         const val KEY_DICT_REVISION = "dict_revision"
         const val KEY_HISTORY_REVISION = "history_revision"
+        const val KEY_PACKS_REVISION = "packs_revision"
 
         const val KEY_LONG_PRESS_ENTER_ACTION = "long_press_enter_action"
         const val ENTER_LONG_PRESS_NONE = 0
@@ -142,6 +143,15 @@ class KeyboardPrefs(context: Context) {
         return removed
     }
 
+    fun forceRemoveLanguage(langId: String): Boolean {
+        val list = enabledLanguages.toMutableList()
+        val removed = list.remove(langId)
+        if (removed) {
+            enabledLanguages = if (list.isEmpty()) listOf(DEFAULT_LANGUAGE) else list
+        }
+        return removed
+    }
+
     fun cycleNextLanguage(): String {
         val list = enabledLanguages
         if (list.size <= 1) return list.first()
@@ -230,6 +240,14 @@ class KeyboardPrefs(context: Context) {
 
     fun bumpHistoryRevision() {
         historyRevision = historyRevision + 1
+    }
+
+    var packsRevision: Int
+        get() = prefs.getInt(KEY_PACKS_REVISION, 0)
+        set(value) = prefs.edit().putInt(KEY_PACKS_REVISION, value).apply()
+
+    fun bumpPacksRevision() {
+        packsRevision = packsRevision + 1
     }
 
     var longPressEnterAction: Int

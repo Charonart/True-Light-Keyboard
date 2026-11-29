@@ -49,6 +49,8 @@ import com.truelight.ime.config.PrefsProvider
 import com.truelight.ime.config.RemotePrefsClient
 import com.truelight.ime.lang.LanguageRegistry
 import java.io.BufferedReader
+import java.io.File
+import java.io.FileOutputStream
 import java.io.InputStreamReader
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -66,6 +68,7 @@ class SettingsActivity : AppCompatActivity() {
 
     companion object {
         private const val REQ_IMPORT_DICT = 1001
+        private const val REQ_IMPORT_PACK = 1002
         private const val RAM_REFRESH_INTERVAL_MS = 2500L
         private const val RAM_DEBOUNCE_MS = 250L
         private const val RAM_LIGHT_THRESHOLD_MB = 30f
@@ -283,11 +286,11 @@ class SettingsActivity : AppCompatActivity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQ_IMPORT_DICT && resultCode == RESULT_OK) {
-            val uri: Uri? = data?.data
-            if (uri != null) {
-                importDictionaryFromUri(uri, pendingImportDictKey)
-            }
+        if (resultCode != RESULT_OK) return
+        val uri: Uri = data?.data ?: return
+        when (requestCode) {
+            REQ_IMPORT_DICT -> importDictionaryFromUri(uri, pendingImportDictKey)
+            REQ_IMPORT_PACK -> importLanguagePackFromUri(uri)
         }
     }
 
@@ -297,9 +300,9 @@ class SettingsActivity : AppCompatActivity() {
         return try {
             @Suppress("DEPRECATION")
             val info = packageManager.getPackageInfo(packageName, 0)
-            info.versionName ?: "1.4.1"
+            info.versionName ?: "1.5.0"
         } catch (_: Exception) {
-            "1.4.1"
+            "1.5.0"
         }
     }
 
@@ -967,15 +970,26 @@ class SettingsActivity : AppCompatActivity() {
                 topMargin = dp(8)
             }
         }
-        val btnAdd = createFilledButton("+ Add Language") {
-            showAddLanguageDialog()
+        val btnAdd = createFilledButton("Language Packs") {
+            LanguageStoreSheet.show(
+                activity = this,
+                remotePrefs = remotePrefs,
+                onLanguagesChanged = {
+                    LanguageRegistry.reloadInstalledPacks(this)
+                    syncUiFromPrefs()
+                    refreshRamMonitor()
+                },
+                onRequestOfflineImport = {
+                    launchPackImportPicker()
+                }
+            )
         }.apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginEnd = dp(8)
             }
         }
-        val btnImport = createOutlinedButton("Import Dict") {
-            showImportDictionaryLanguagePicker()
+        val btnImport = createOutlinedButton("Import") {
+            showImportOptionsDialog()
         }.apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
@@ -1824,6 +1838,7 @@ class SettingsActivity : AppCompatActivity() {
                 .setMessage("Erases learned words, imported dictionaries, clipboard, and recent emojis.")
                 .setPositiveButton("Clear") { _, _ ->
                     remotePrefs.clearAllUserData()
+                    LanguageRegistry.reloadInstalledPacks(this)
                     refreshLanguagesList()
                     refreshRamMonitor()
                     Toast.makeText(this, "Cleared local history", Toast.LENGTH_SHORT).show()
@@ -2123,15 +2138,18 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun refreshLanguagesList() {
+        LanguageRegistry.reloadInstalledPacks(this)
         languagesContainer.removeAllViews()
         val enabledIds = remotePrefs.enabledLanguages
         val activeId = remotePrefs.activeLanguageId
         var hasVietnamese = false
 
         for (id in enabledIds) {
-            val spec = LanguageRegistry.getById(id)
+            val spec = LanguageRegistry.getById(id, this)
             if (spec.isVietnamese()) hasVietnamese = true
             val isActive = (spec.id == activeId)
+            val hasCustomDict = remotePrefs.hasCustomDictionary(spec.dictKey)
+            val hasPackDict = spec.isDownloadedPack && remotePrefs.hasPackDictionary(spec.dictKey)
 
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -2165,17 +2183,40 @@ class SettingsActivity : AppCompatActivity() {
                 typeface = Typeface.create("sans-serif-medium", if (isActive) Typeface.BOLD else Typeface.NORMAL)
                 setTextColor(if (isActive) colOnPrimaryContainer else colOnSurface)
             })
-            val dictSubtitle = if (remotePrefs.hasCustomDictionary(spec.dictKey)) {
-                "${spec.nativeName} • Custom dict"
-            } else {
-                spec.nativeName
+            val subtitleText = buildString {
+                append(spec.nativeName)
+                if (spec.isDownloadedPack) append(" • Pack")
+                if (hasPackDict) append(" • Pack dict")
+                if (hasCustomDict) append(" • Custom dict")
             }
             infoCol.addView(TextView(this).apply {
-                text = dictSubtitle
+                text = subtitleText
                 textSize = 12f
                 setTextColor(if (isActive) colOnPrimaryContainer else colOnSurfaceVariant)
             })
             row.addView(infoCol)
+
+            val badgeLabel = when {
+                spec.isDownloadedPack -> "Pack"
+                hasCustomDict -> "Custom dict"
+                else -> null
+            }
+            if (badgeLabel != null) {
+                row.addView(
+                    createChip(
+                        badgeLabel,
+                        if (isActive) colSurfaceLow else colSecondaryContainer,
+                        if (isActive) colOnSurface else colOnSecondaryContainer
+                    ).apply {
+                        layoutParams = LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                        ).apply {
+                            marginEnd = if (isActive || enabledIds.size > 1) dp(6) else 0
+                        }
+                    }
+                )
+            }
 
             if (isActive) {
                 row.addView(createChip("Active", colPrimary, colOnPrimary).apply {
@@ -2326,25 +2367,74 @@ class SettingsActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun showAddLanguageDialog() {
-        val enabled = remotePrefs.enabledLanguages.toSet()
-        val available = LanguageRegistry.ALL_LANGUAGES.filter { it.id !in enabled }
-        if (available.isEmpty()) {
-            Toast.makeText(this, "All Group 1 languages are already added", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val labels = available.map { "${it.displayName} (${it.nativeName})" }.toTypedArray()
+    private fun showImportOptionsDialog() {
+        val options = arrayOf(
+            "Language Pack (.tlpack)",
+            "Wordlist Dictionary (.txt)"
+        )
         MaterialAlertDialogBuilder(this)
-            .setTitle("Add Language")
-            .setItems(labels) { _, which ->
-                val chosen = available[which]
-                remotePrefs.addLanguage(chosen.id)
-                remotePrefs.activeLanguageId = chosen.id
-                syncUiFromPrefs()
-                refreshRamMonitor()
+            .setTitle("Import Offline File")
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> launchPackImportPicker()
+                    1 -> showImportDictionaryLanguagePicker()
+                }
             }
             .setNegativeButton("Cancel", null)
             .show()
+    }
+
+    private fun launchPackImportPicker() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+        }
+        startActivityForResult(intent, REQ_IMPORT_PACK)
+    }
+
+    private fun importLanguagePackFromUri(uri: Uri) {
+        val dlDir = File(cacheDir, "pack_dl").apply { mkdirs() }
+        val tmpFile = File(dlDir, "import_${System.currentTimeMillis()}.tlpack")
+        Thread {
+            val result = try {
+                contentResolver.openInputStream(uri)?.use { input ->
+                    FileOutputStream(tmpFile).use { output ->
+                        input.copyTo(output)
+                    }
+                } ?: return@Thread runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        Toast.makeText(this, "Import failed: Unable to open file", Toast.LENGTH_LONG).show()
+                    }
+                }
+                remotePrefs.installLanguagePack(tmpFile, autoEnable = true)
+            } catch (e: Exception) {
+                RemotePrefsClient.PackInstallResult(
+                    success = false,
+                    packId = null,
+                    displayName = null,
+                    error = e.message ?: "Import failed"
+                )
+            } finally {
+                runCatching { tmpFile.delete() }
+            }
+
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                LanguageRegistry.reloadInstalledPacks(this)
+                refreshLanguagesList()
+                refreshRamMonitor()
+                if (result.success) {
+                    val name = result.displayName ?: result.packId ?: "Language pack"
+                    Toast.makeText(this, "Installed $name", Toast.LENGTH_LONG).show()
+                } else {
+                    Toast.makeText(
+                        this,
+                        "Import failed: ${result.error ?: "Invalid .tlpack archive"}",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }.start()
     }
 
     private fun showVietnameseToneDialog() {
@@ -2365,7 +2455,7 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun showImportDictionaryLanguagePicker() {
-        val enabledSpecs = remotePrefs.enabledLanguages.map { LanguageRegistry.getById(it) }
+        val enabledSpecs = remotePrefs.enabledLanguages.map { LanguageRegistry.getById(it, this) }
         val labels = enabledSpecs.map { "${it.displayName} [${it.dictKey}]" }.toTypedArray()
         MaterialAlertDialogBuilder(this)
             .setTitle("Import Offline Wordlist (.txt) for:")

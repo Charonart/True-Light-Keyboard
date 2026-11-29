@@ -21,19 +21,44 @@ object VietnamesePhonotactics {
     /**
      * Returns true if `buf[0 until len]` is a valid Vietnamese syllable or a valid
      * in-progress prefix while typing in Telex (or VNI when [allowVniIntermediates] is true).
+     *
+     * By default [checkStopCodaTone] is false mid-word so users can freely correct tones on
+     * checked syllables (`hòc` + `j` -> `học`) without premature auto-restore.
      */
     fun isValidVietnamesePrefix(
         buf: CharArray,
         len: Int,
-        allowVniIntermediates: Boolean = false
-    ): Boolean = validate(buf, len, requireComplete = false, allowVniIntermediates = allowVniIntermediates)
+        allowVniIntermediates: Boolean = false,
+        checkStopCodaTone: Boolean = false
+    ): Boolean = validate(
+        buf,
+        len,
+        requireComplete = false,
+        allowVniIntermediates = allowVniIntermediates,
+        checkStopCodaTone = checkStopCodaTone
+    )
 
     /**
      * Returns true if `buf[0 until len]` forms a complete Vietnamese syllable
-     * (i.e. has a vowel nucleus that is NOT an incomplete intermediate like `ue`, `uo`, `ưo`, `ie`, `ye`, `uu`).
+     * (i.e. has a vowel nucleus that is NOT an incomplete intermediate like `ue`, `uo`, `ưo`, `ie`, `ye`, `uu`, `eu`)
+     * and obeys checked-syllable tone laws.
      */
     fun isCompleteVietnameseSyllable(buf: CharArray, len: Int): Boolean =
-        validate(buf, len, requireComplete = true, allowVniIntermediates = false)
+        validate(buf, len, requireComplete = true, allowVniIntermediates = false, checkStopCodaTone = true)
+
+    /**
+     * Common 2-letter Vietnamese 'đ' abbreviations (`đc`, `đt`, `đk`, `đh`, `đg`, `đn`, `đm`, `đb`, `đv`)
+     * that must never be auto-restored back to `dd*` since no English word starts with `dd`.
+     */
+    fun isVietnameseDShorthand(buf: CharArray, len: Int): Boolean {
+        if (len != 2) return false
+        val c0 = buf[0]
+        if (c0 != 'đ' && c0 != 'Đ') return false
+        return when (buf[1].lowercaseChar()) {
+            'b', 'c', 'g', 'h', 'k', 'm', 'n', 't', 'v' -> true
+            else -> false
+        }
+    }
 
     /**
      * Checks whether `buf[0 until len]` contains ONLY a valid Vietnamese consonant onset
@@ -76,9 +101,11 @@ object VietnamesePhonotactics {
         buf: CharArray,
         len: Int,
         requireComplete: Boolean,
-        allowVniIntermediates: Boolean
+        allowVniIntermediates: Boolean,
+        checkStopCodaTone: Boolean
     ): Boolean {
         if (len <= 0) return !requireComplete
+        if (isVietnameseDShorthand(buf, len)) return true
 
         // 1. Reject letters/chars that never exist inside a Vietnamese syllable
         for (k in 0 until len) {
@@ -222,7 +249,7 @@ object VietnamesePhonotactics {
 
         // 6. Checked-syllable tone law: syllables ending in stop codas (-c, -ch, -p, -t)
         // can ONLY take unmarked, sắc (1), or nặng (5) — NEVER huyền (2), hỏi (3), ngã (4).
-        if (isStopCoda) {
+        if (checkStopCodaTone && isStopCoda) {
             for (k in 0 until vEnd) {
                 val tone = VietnameseCharMap.getCharTone(buf[k])
                 if (tone == VietnameseCharMap.TONE_HUYEN ||
@@ -274,7 +301,8 @@ object VietnamesePhonotactics {
                 (11 shl 4) or 3,  // ye -> yê
                 (9 shl 4) or 3,   // ue -> uê
                 (9 shl 4) or 6,   // uo -> uô / ươ
-                (9 shl 4) or 8 -> VOWEL_CLOSED_INTERMEDIATE // uơ -> ươ
+                (9 shl 4) or 8,   // uơ -> ươ
+                (10 shl 4) or 6 -> VOWEL_CLOSED_INTERMEDIATE // ưo -> ươ (dduwongf, dduwocj)
 
                 // Complete open-only diphthongs (cannot be followed by a coda)
                 (0 shl 4) or 5,   // ai
@@ -296,12 +324,9 @@ object VietnamesePhonotactics {
                 (10 shl 4) or 9,  // ưu
                 (11 shl 4) or 9 -> VOWEL_OPEN_COMPLETE // yu
 
-                // Intermediate open-only clusters (e.g. dduwowngf at "đưo", cuusw at "cúu")
-                (10 shl 4) or 6,  // ưo -> ươ
-                (9 shl 4) or 9 -> VOWEL_OPEN_INTERMEDIATE // uu -> ưu
-
-                // VNI intermediate for êu (e.g. neu16 -> nếu)
-                (3 shl 4) or 9 -> if (allowVniIntermediates) VOWEL_OPEN_INTERMEDIATE else VOWEL_INVALID
+                // Intermediate open-only clusters (e.g. cuusw at "cúu", neues/deuf at "neu"/"đeu")
+                (9 shl 4) or 9,   // uu -> ưu
+                (3 shl 4) or 9 -> VOWEL_OPEN_INTERMEDIATE // eu -> êu (both free-order Telex & VNI)
 
                 else -> VOWEL_INVALID
             }

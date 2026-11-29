@@ -8,7 +8,10 @@ import android.os.Bundle
 import android.os.Debug
 import android.os.Process
 import com.truelight.ime.emoji.EmojiHistoryManager
+import com.truelight.ime.lang.LanguagePackManager
+import com.truelight.ime.lang.LanguageRegistry
 import com.truelight.ime.suggest.SuggestionManager
+import java.io.File
 
 /**
  * Lightweight, non-exported ContentProvider running in the main IME process (`com.truelight.ime`).
@@ -34,6 +37,9 @@ class PrefsProvider : ContentProvider() {
         const val METHOD_IMPORT_DICT = "import_dict"
         const val METHOD_CLEAR_USER_DATA = "clear_user_data"
         const val METHOD_HAS_CUSTOM_DICT = "has_custom_dict"
+        const val METHOD_INSTALL_PACK = "install_pack"
+        const val METHOD_UNINSTALL_PACK = "uninstall_pack"
+        const val METHOD_HAS_PACK_DICT = "has_pack_dict"
 
         const val KEY_IME_PSS_KB = "ime_pss_kb"
         const val KEY_IME_PRIVATE_DIRTY_KB = "ime_private_dirty_kb"
@@ -48,6 +54,11 @@ class PrefsProvider : ContentProvider() {
         const val EXTRA_EXISTS = "exists"
         const val EXTRA_REMOVED = "removed"
         const val EXTRA_FILE_WRITTEN = "file_written"
+        const val EXTRA_AUTO_ENABLE = "auto_enable"
+        const val EXTRA_SUCCESS = "success"
+        const val EXTRA_PACK_ID = "pack_id"
+        const val EXTRA_DISPLAY_NAME = "display_name"
+        const val EXTRA_ERROR = "error"
     }
 
     override fun onCreate(): Boolean = true
@@ -97,6 +108,7 @@ class PrefsProvider : ContentProvider() {
                     putBoolean(KeyboardPrefs.KEY_AGGRESSIVE_STANDBY_TRIM, prefs.aggressiveStandbyTrimEnabled)
                     putInt(KeyboardPrefs.KEY_DICT_REVISION, prefs.dictRevision)
                     putInt(KeyboardPrefs.KEY_HISTORY_REVISION, prefs.historyRevision)
+                    putInt(KeyboardPrefs.KEY_PACKS_REVISION, prefs.packsRevision)
                     putMemoryStats(this)
                 }
             }
@@ -166,6 +178,7 @@ class PrefsProvider : ContentProvider() {
                     KeyboardPrefs.KEY_CLIPBOARD_AUTO_CLEAR_MIN -> prefs.clipboardAutoClearMinutes = value
                     KeyboardPrefs.KEY_DICT_REVISION -> prefs.dictRevision = value
                     KeyboardPrefs.KEY_HISTORY_REVISION -> prefs.historyRevision = value
+                    KeyboardPrefs.KEY_PACKS_REVISION -> prefs.packsRevision = value
                     else -> prefs.prefs.edit().putInt(key, value).apply()
                 }
                 ctx.contentResolver.notifyChange(CONTENT_URI, null)
@@ -247,6 +260,69 @@ class PrefsProvider : ContentProvider() {
             METHOD_HAS_CUSTOM_DICT -> {
                 val dictKey = arg?.trim()
                 val exists = !dictKey.isNullOrEmpty() && SuggestionManager.hasCustomDictionary(ctx, dictKey)
+                Bundle().apply { putBoolean(EXTRA_EXISTS, exists) }
+            }
+
+            METHOD_INSTALL_PACK -> {
+                val zipPath = arg?.trim()
+                val autoEnable = extras?.getBoolean(EXTRA_AUTO_ENABLE, true) ?: true
+                if (zipPath.isNullOrEmpty()) {
+                    return Bundle().apply {
+                        putBoolean(EXTRA_SUCCESS, false)
+                        putString(EXTRA_ERROR, "Missing pack file path")
+                    }
+                }
+                val zipFile = File(zipPath)
+                try {
+                    val spec = LanguagePackManager.installFromZipFile(ctx, zipFile)
+                    LanguageRegistry.reloadInstalledPacks(ctx)
+                    val prefs = KeyboardPrefs(ctx)
+                    if (autoEnable) {
+                        prefs.addLanguage(spec.id)
+                        prefs.activeLanguageId = spec.id
+                    }
+                    prefs.bumpPacksRevision()
+                    prefs.bumpDictRevision()
+                    ctx.contentResolver.notifyChange(CONTENT_URI, null)
+                    try {
+                        val cacheRoot = ctx.cacheDir.canonicalFile
+                        val target = zipFile.canonicalFile
+                        if (target.path.startsWith(cacheRoot.path + File.separator)) {
+                            target.delete()
+                        }
+                    } catch (_: Exception) {
+                    }
+                    Bundle().apply {
+                        putBoolean(EXTRA_SUCCESS, true)
+                        putString(EXTRA_PACK_ID, spec.id)
+                        putString(EXTRA_DISPLAY_NAME, spec.displayName)
+                    }
+                } catch (e: Exception) {
+                    Bundle().apply {
+                        putBoolean(EXTRA_SUCCESS, false)
+                        putString(EXTRA_ERROR, e.message ?: "Failed to install language pack")
+                    }
+                }
+            }
+
+            METHOD_UNINSTALL_PACK -> {
+                val packId = arg?.trim()
+                if (packId.isNullOrEmpty()) {
+                    return Bundle().apply { putBoolean(EXTRA_REMOVED, false) }
+                }
+                val prefs = KeyboardPrefs(ctx)
+                prefs.forceRemoveLanguage(packId)
+                val removed = LanguagePackManager.uninstallPack(ctx, packId)
+                LanguageRegistry.reloadInstalledPacks(ctx)
+                prefs.bumpPacksRevision()
+                prefs.bumpDictRevision()
+                ctx.contentResolver.notifyChange(CONTENT_URI, null)
+                Bundle().apply { putBoolean(EXTRA_REMOVED, removed) }
+            }
+
+            METHOD_HAS_PACK_DICT -> {
+                val dictKey = arg?.trim()
+                val exists = !dictKey.isNullOrEmpty() && LanguagePackManager.hasPackDictionary(ctx, dictKey)
                 Bundle().apply { putBoolean(EXTRA_EXISTS, exists) }
             }
 

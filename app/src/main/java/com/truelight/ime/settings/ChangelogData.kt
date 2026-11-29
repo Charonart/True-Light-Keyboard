@@ -30,8 +30,27 @@ object ChangelogData {
 
     val RELEASES: List<ReleaseNote> = listOf(
         ReleaseNote(
-            version = "1.4.1",
+            version = "1.5.0",
             tag = "Latest",
+            date = "Nov 2026",
+            headline = "Downloadable .tlpack Language Packs, Free-Order Vietnamese Telex & Async Cursor Protection",
+            changes = listOf(
+                ChangeItem(
+                    ChangeType.NEW,
+                    "Downloadable .tlpack Language Packs store in Settings with offline SAF import and SHA-256 verification (10 starter packs + 0 KB extra APK/RAM overhead when unused)."
+                ),
+                ChangeItem(
+                    ChangeType.IMPROVED,
+                    "Free-order Vietnamese Telex engine supporting end-of-word circumflex (toio → tôi, neues → nếu), single-w ưo → ươ (dduwongf → đường), checked-syllable tone correction (hofcj → học), and Backspace recovery."
+                ),
+                ChangeItem(
+                    ChangeType.FIXED,
+                    "Async cursor-selection protection preventing fast-typed Vietnamese words from splitting mid-word in chat and browser apps."
+                )
+            )
+        ),
+        ReleaseNote(
+            version = "1.4.1",
             date = "Nov 2026",
             headline = "Android 5–6 Compatibility Fixes, Cleaner Memory Card & GPLv3 Launch",
             changes = listOf(

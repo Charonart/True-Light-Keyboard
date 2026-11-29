@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.TransactionTooLargeException
 import com.truelight.ime.suggest.SuggestionManager
+import java.io.File
 
 typealias ImeMemoryStats = RemotePrefsClient.ImeMemoryStats
 
@@ -26,6 +27,13 @@ class RemotePrefsClient(context: Context) {
         val nativePssKb: Int,
         val imePid: Int,
         val isKeyboardActive: Boolean = false
+    )
+
+    data class PackInstallResult(
+        val success: Boolean,
+        val packId: String?,
+        val displayName: String?,
+        val error: String?
     )
 
     private val appContext = context.applicationContext
@@ -365,8 +373,42 @@ class RemotePrefsClient(context: Context) {
         callProvider(PrefsProvider.METHOD_CLEAR_USER_DATA, null, null)
     }
 
+    val packsRevision: Int
+        get() = getSnapshot()?.getInt(KeyboardPrefs.KEY_PACKS_REVISION, 0) ?: 0
+
     fun hasCustomDictionary(dictKey: String): Boolean {
         val res = callProvider(PrefsProvider.METHOD_HAS_CUSTOM_DICT, dictKey, null)
+        return res?.getBoolean(PrefsProvider.EXTRA_EXISTS, false) ?: false
+    }
+
+    fun installLanguagePack(zipFile: File, autoEnable: Boolean = true): PackInstallResult {
+        invalidateCache()
+        val extras = Bundle(1).apply {
+            putBoolean(PrefsProvider.EXTRA_AUTO_ENABLE, autoEnable)
+        }
+        val res = callProvider(PrefsProvider.METHOD_INSTALL_PACK, zipFile.absolutePath, extras)
+            ?: return PackInstallResult(
+                success = false,
+                packId = null,
+                displayName = null,
+                error = "Unable to reach IME provider"
+            )
+        return PackInstallResult(
+            success = res.getBoolean(PrefsProvider.EXTRA_SUCCESS, false),
+            packId = res.getString(PrefsProvider.EXTRA_PACK_ID),
+            displayName = res.getString(PrefsProvider.EXTRA_DISPLAY_NAME),
+            error = res.getString(PrefsProvider.EXTRA_ERROR)
+        )
+    }
+
+    fun uninstallLanguagePack(packId: String): Boolean {
+        invalidateCache()
+        val res = callProvider(PrefsProvider.METHOD_UNINSTALL_PACK, packId, null)
+        return res?.getBoolean(PrefsProvider.EXTRA_REMOVED, false) ?: false
+    }
+
+    fun hasPackDictionary(dictKey: String): Boolean {
+        val res = callProvider(PrefsProvider.METHOD_HAS_PACK_DICT, dictKey, null)
         return res?.getBoolean(PrefsProvider.EXTRA_EXISTS, false) ?: false
     }
 }
