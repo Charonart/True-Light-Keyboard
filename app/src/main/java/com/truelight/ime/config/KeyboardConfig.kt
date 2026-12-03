@@ -34,5 +34,12 @@ data class KeyboardConfig(
     val oneHandedMode: Int = KeyboardPrefs.ONE_HANDED_OFF,
     val soundProfile: Int = KeyboardPrefs.SOUND_PROFILE_SOFT,
     val soundVolume: Int = KeyboardPrefs.DEFAULT_SOUND_VOLUME,
-    val dynamicHitboxEnabled: Boolean = true
+    val dynamicHitboxEnabled: Boolean = true,
+    val animPreset: Int = KeyboardPrefs.ANIM_PRESET_BOUNCY,
+    val animDurationMs: Int = KeyboardPrefs.DEFAULT_ANIM_DURATION_MS,
+    val animScaleDepth: Int = KeyboardPrefs.DEFAULT_ANIM_SCALE_DEPTH,
+    val animBounce: Int = KeyboardPrefs.DEFAULT_ANIM_BOUNCE,
+    val animRippleEnabled: Boolean = false,
+    val animPopupFadeEnabled: Boolean = true,
+    val animPanelTransitionEnabled: Boolean = true
 )

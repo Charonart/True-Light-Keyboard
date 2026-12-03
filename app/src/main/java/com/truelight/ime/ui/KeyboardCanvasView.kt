@@ -77,12 +77,20 @@ class KeyboardCanvasView(context: Context) : View(context) {
         private const val STRIP_ACTION_LANG_CENTER = 4
         private const val STRIP_ACTION_SETTINGS = 5
         private const val STRIP_ACTION_ONE_HANDED = 6
+        private const val STRIP_ACTION_QUICK_PASTE = 7
+        private const val STRIP_ACTION_QUICK_PASTE_DISMISS = 8
+        private const val STRIP_ACTION_SEARCH_EMOJI = 9
+        private const val STRIP_ACTION_TOGGLE_BAR = 10
+
+        private const val MAX_IDLE_STRIP_ACTIONS = 8
+        private const val PANEL_TRANSITION_MS = 110L
 
         private const val CLIP_TITLE = "Clipboard"
         private const val CLIP_BACK = "Back"
         private const val CLIP_CLEAR = "Clear"
         private const val CLIP_EMPTY = "Clipboard is empty"
         private const val CLIP_IMAGE_LABEL = "Image"
+        private const val CLIP_SCREENSHOT_LABEL = "Screenshot"
         private const val CLIP_IMAGE_SUB = "Tap to insert"
         private const val CLIP_IMAGE_PNG = "PNG image · Tap to insert"
         private const val CLIP_IMAGE_JPEG = "JPEG image · Tap to insert"
@@ -97,7 +105,7 @@ class KeyboardCanvasView(context: Context) : View(context) {
         private const val MAX_EMOJI_SEARCH_LEN = 28
 
         private const val ANIM_BUFFER_SIZE = 8
-        private const val ANIM_DURATION_MS = 95L
+        private const val POPUP_FADE_DURATION_MS = 55L
         private const val MAX_ACCENT_VARIANTS = 12
     }
 
@@ -152,6 +160,12 @@ class KeyboardCanvasView(context: Context) : View(context) {
     var longPressSymbolsEnabled: Boolean = true
     var keyPopupEnabled: Boolean = true
     var keypressAnimationEnabled: Boolean = true
+    var animDurationMs: Int = KeyboardPrefs.DEFAULT_ANIM_DURATION_MS
+    var animScaleDepth: Int = KeyboardPrefs.DEFAULT_ANIM_SCALE_DEPTH
+    var animBounce: Int = KeyboardPrefs.DEFAULT_ANIM_BOUNCE
+    var animRippleEnabled: Boolean = false
+    var animPopupFadeEnabled: Boolean = true
+    var animPanelTransitionEnabled: Boolean = true
     var showTopUtilityBar: Boolean = true
     var emojiButtonMode: Int = KeyboardPrefs.EMOJI_BTN_TOP_BAR
     var showSettingsKey: Boolean = true
@@ -206,6 +220,15 @@ class KeyboardCanvasView(context: Context) : View(context) {
     private var pressedSuggestionIndex: Int = -1
     private var pressedStripAction: Int = STRIP_ACTION_NONE
     private var stripPointerId: Int = -1
+    private var stripToolbarForcedOpen: Boolean = false
+    private var stripLongPressTriggered: Boolean = false
+    private val idleStripActions = IntArray(MAX_IDLE_STRIP_ACTIONS)
+    private var idleStripActionCount: Int = 0
+    private val sugVisualSlotSrc = IntArray(3) { -1 }
+    private val sugVisualSlotLeft = FloatArray(3)
+    private val sugVisualSlotRight = FloatArray(3)
+    private val sugVisualSlotPrimary = BooleanArray(3)
+    private var sugVisualSlotCount: Int = 0
 
     // One-Handed Mode gutter geometry & touch state (preallocated -> 0 allocs in onDraw)
     private val oneHandedGutterRect = RectF()
@@ -257,6 +280,13 @@ class KeyboardCanvasView(context: Context) : View(context) {
         style = Paint.Style.STROKE
         strokeWidth = maxOf(1f, 1.15f * density)
     }
+    private val quickPasteTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.LEFT
+        textSize = 12.5f * density
+    }
+    private val quickPastePillRect = RectF()
+    private val quickPasteDismissRect = RectF()
+    private var activeQuickPasteClip: ClipboardHistoryManager.ClipItem? = null
 
     // Lazy micro-thumbnail cache for clipboard image clips (max 5 entries, RGB_565 ~28 KB/img)
     // Recycled immediately whenever clipboard closes or keyboard hides
@@ -266,10 +296,16 @@ class KeyboardCanvasView(context: Context) : View(context) {
     private val clipThumbDstRect = RectF()
     private val clipThumbPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
-    // Preallocated zero-allocation 95ms keypress micro-animation ring buffer
+    // Preallocated zero-allocation keypress & panel animation state (0 allocs in onDraw)
     private val animKeys = arrayOfNulls<KeyModel>(ANIM_BUFFER_SIZE)
     private val animStartMs = LongArray(ANIM_BUFFER_SIZE)
     private var animWriteIndex: Int = 0
+    private var fadingPopupKey: KeyModel? = null
+    private var popupFadeStartMs: Long = 0L
+    private val rippleClipPath = Path()
+    private var barTransitionStartMs: Long = 0L
+    private var panelTransitionStartMs: Long = 0L
+    private var lastStripWasSuggestions: Boolean = false
 
     // Enter long-press 2-option floating mini-popup state (0 = Emoji left, 1 = Newline right)
     private var isEnterPopupActive: Boolean = false
@@ -319,6 +355,22 @@ class KeyboardCanvasView(context: Context) : View(context) {
     private var shiftHoldSlot: Int = -1
     private var shiftWasActiveBeforeHold: Boolean = false
     private var shiftUsedAsChord: Boolean = false
+
+    private val stripLongPressRunnable = Runnable {
+        if (stripPointerId != -1 && pressedSuggestionIndex >= 0) {
+            val sm = suggestionManager
+            val idx = pressedSuggestionIndex
+            if (sm != null && idx in 0 until sm.activeSlotCount) {
+                val word = sm.slots[idx]
+                if (word.isNotEmpty() && sm.forgetLearnedWord(word)) {
+                    stripLongPressTriggered = true
+                    pressedSuggestionIndex = -1
+                    triggerHaptic()
+                    invalidate()
+                }
+            }
+        }
+    }
 
     private val clipLongPressRunnable = Runnable {
         if (isClipboardOpen && !clipDragging && clipPressedIndex >= 0 && clipPressedAction == 0) {
@@ -447,6 +499,7 @@ class KeyboardCanvasView(context: Context) : View(context) {
 
     private fun syncAuxPaints() {
         searchQueryPaint.color = theme.colorTextPrimary
+        quickPasteTextPaint.color = theme.colorTextPrimary
         accentStrokePaint.color = theme.colorAccent
         accentTintPaint.color = theme.colorAccent
         accentTintPaint.alpha = 48
@@ -457,6 +510,7 @@ class KeyboardCanvasView(context: Context) : View(context) {
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         mainHandler.removeCallbacks(clipLongPressRunnable)
+        mainHandler.removeCallbacks(stripLongPressRunnable)
         resetAllTouches()
         clearKeyAnimations()
         clearClipboardThumbnails()
@@ -515,6 +569,13 @@ class KeyboardCanvasView(context: Context) : View(context) {
         longPressSymbolsEnabled = config.longPressSymbols
         keyPopupEnabled = config.keyPopupEnabled
         keypressAnimationEnabled = config.keypressAnimation
+        animDurationMs = config.animDurationMs
+            .coerceIn(KeyboardPrefs.MIN_ANIM_DURATION_MS, KeyboardPrefs.MAX_ANIM_DURATION_MS)
+        animScaleDepth = config.animScaleDepth.coerceIn(0, 100)
+        animBounce = config.animBounce.coerceIn(0, 100)
+        animRippleEnabled = config.animRippleEnabled
+        animPopupFadeEnabled = config.animPopupFadeEnabled
+        animPanelTransitionEnabled = config.animPanelTransitionEnabled
         showTopUtilityBar = config.showTopUtilityBar
         emojiButtonMode = config.emojiButtonMode
         showSettingsKey = config.showSettingsKey
@@ -678,6 +739,21 @@ class KeyboardCanvasView(context: Context) : View(context) {
             animStartMs[i] = 0L
         }
         animWriteIndex = 0
+        fadingPopupKey = null
+        popupFadeStartMs = 0L
+        if (!keypressAnimationEnabled) {
+            barTransitionStartMs = 0L
+            panelTransitionStartMs = 0L
+        }
+    }
+
+    private fun triggerPanelTransition() {
+        if (keypressAnimationEnabled && animPanelTransitionEnabled) {
+            panelTransitionStartMs = SystemClock.uptimeMillis()
+            postInvalidateOnAnimation()
+        } else {
+            panelTransitionStartMs = 0L
+        }
     }
 
     fun applyHeightOnly(heightDp: Int) {
@@ -768,6 +844,7 @@ class KeyboardCanvasView(context: Context) : View(context) {
 
         val wf = w.toFloat()
         val hf = h.toFloat()
+        theme.updateBackgroundShader(wf, hf)
         when (oneHandedMode) {
             KeyboardPrefs.ONE_HANDED_LEFT -> {
                 val activeW = (wf * 0.82f).toInt().coerceAtLeast(1)
@@ -825,13 +902,64 @@ class KeyboardCanvasView(context: Context) : View(context) {
      * 100% Zero-allocation onDraw implementation.
      */
     override fun onDraw(canvas: Canvas) {
+        val animEnabled = keypressAnimationEnabled
+        val nowMs = if (animEnabled) SystemClock.uptimeMillis() else 0L
+        var needsNextFrame = false
+
+        // Compute optional 110ms panel slide/scale transition (0 allocations, no saveLayer)
+        var panelTransitionActive = false
+        var panelDy = 0f
+        var panelScale = 1f
+        if (animEnabled && animPanelTransitionEnabled && panelTransitionStartMs > 0L) {
+            val elapsed = nowMs - panelTransitionStartMs
+            if (elapsed in 0L until PANEL_TRANSITION_MS) {
+                val t = elapsed.toFloat() / PANEL_TRANSITION_MS.toFloat()
+                val inv = 1f - t
+                val ease = 1f - inv * inv * inv
+                panelDy = (1f - ease) * 4f * density
+                panelScale = 0.985f + 0.015f * ease
+                panelTransitionActive = true
+                needsNextFrame = true
+            } else {
+                panelTransitionStartMs = 0L
+            }
+        } else if (!animEnabled || !animPanelTransitionEnabled) {
+            panelTransitionStartMs = 0L
+        }
+
+        theme.updateBackgroundShader(width.toFloat(), height.toFloat())
+
         if (isEmojiMode) {
+            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), theme.bgPaint)
+            if (panelTransitionActive) {
+                canvas.save()
+                canvas.translate(0f, panelDy)
+                canvas.scale(panelScale, panelScale, width * 0.5f, height * 0.5f)
+            }
             emojiPanel?.draw(canvas)
+            if (panelTransitionActive) {
+                canvas.restore()
+            }
+            if (needsNextFrame) {
+                postInvalidateOnAnimation()
+            }
             return
         }
 
         if (isClipboardOpen) {
+            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), theme.bgPaint)
+            if (panelTransitionActive) {
+                canvas.save()
+                canvas.translate(0f, panelDy)
+                canvas.scale(panelScale, panelScale, width * 0.5f, height * 0.5f)
+            }
             drawClipboardOverlay(canvas)
+            if (panelTransitionActive) {
+                canvas.restore()
+            }
+            if (needsNextFrame) {
+                postInvalidateOnAnimation()
+            }
             return
         }
 
@@ -846,17 +974,28 @@ class KeyboardCanvasView(context: Context) : View(context) {
 
         // 2. Draw Suggestion / Utility Strip (if enabled & visible)
         if (currentStripHeight > 0f) {
-            drawSuggestionStrip(canvas)
+            if (drawSuggestionStrip(canvas, nowMs)) {
+                needsNextFrame = true
+            }
         }
 
-        // 3. Draw Keys with precision tactile lip, hairline border & zero-alloc 95ms micro-animation
+        // 3. Draw Keys with precision tactile lip, hairline border & configurable zero-alloc animation engine
+        if (panelTransitionActive) {
+            canvas.save()
+            canvas.translate(0f, panelDy)
+            canvas.scale(panelScale, panelScale, width * 0.5f, (currentStripHeight + height) * 0.5f)
+        }
+
         val keys = layout.getActiveKeys()
         val radius = theme.keyCornerRadius
         val hasShadow = theme.keyShadowHeight > 0f && (theme.colorKeyShadow ushr 24) > 0
         val hasBorder = theme.keyBorderWidth > 0f && (theme.colorKeyBorder ushr 24) > 0
-        val animEnabled = keypressAnimationEnabled
-        val nowMs = if (animEnabled) SystemClock.uptimeMillis() else 0L
-        var needsNextFrame = false
+        val maxScaleDrop = (animScaleDepth / 100f) * 0.12f
+        val maxDepthPx = (animScaleDepth / 100f) * 2.4f * density
+        val maxOvershoot = (animBounce / 100f) * 0.032f
+        val durMs = animDurationMs.toLong().coerceIn(50L, 220L)
+        val pressedScale = 1f - maxScaleDrop
+        val rippleEnabled = animEnabled && animRippleEnabled
 
         for (i in keys.indices) {
             val key = keys[i]
@@ -870,20 +1009,22 @@ class KeyboardCanvasView(context: Context) : View(context) {
             val bgPaint = when {
                 key.isPressed -> theme.keyPressedPaint
                 isAccentKey -> theme.accentPaint
-                key.type != KeyModel.TYPE_NORMAL && key.type != KeyModel.TYPE_SPACE -> theme.keySpecialPaint
+                key.type == KeyModel.TYPE_SPACE -> theme.spaceBgPaint
+                key.type != KeyModel.TYPE_NORMAL -> theme.keySpecialPaint
                 else -> theme.keyBgPaint
             }
 
-            // Zero-allocation 95ms ease-out release animation lookup
+            // Zero-allocation configurable spring-back release animation lookup
             var releaseProgress = -1f
+            var rawReleaseT = 0f
             if (animEnabled && !key.isPressed) {
                 for (a in 0 until ANIM_BUFFER_SIZE) {
                     if (animKeys[a] === key) {
                         val elapsed = nowMs - animStartMs[a]
-                        if (elapsed in 0L until ANIM_DURATION_MS) {
-                            val rawT = elapsed.toFloat() / ANIM_DURATION_MS.toFloat()
-                            val inv = 1f - rawT
-                            releaseProgress = 1f - inv * inv
+                        if (elapsed in 0L until durMs) {
+                            rawReleaseT = elapsed.toFloat() / durMs.toFloat()
+                            val inv = 1f - rawReleaseT
+                            releaseProgress = 1f - inv * inv * inv
                             needsNextFrame = true
                         } else {
                             animKeys[a] = null
@@ -895,25 +1036,49 @@ class KeyboardCanvasView(context: Context) : View(context) {
             }
 
             val scale = when {
-                animEnabled && key.isPressed -> 0.95f
-                releaseProgress >= 0f -> 0.95f + 0.05f * releaseProgress
+                animEnabled && key.isPressed -> pressedScale
+                releaseProgress >= 0f -> {
+                    val overshoot = if (maxOvershoot > 0f) {
+                        maxOvershoot * sin(rawReleaseT * PI).toFloat() * (1f - rawReleaseT)
+                    } else {
+                        0f
+                    }
+                    pressedScale + maxScaleDrop * releaseProgress + overshoot
+                }
                 else -> 1f
             }
-            val applyScale = scale < 0.999f
-            if (applyScale) {
+            val translateY = when {
+                animEnabled && key.isPressed -> maxDepthPx
+                releaseProgress >= 0f -> maxDepthPx * (1f - releaseProgress)
+                else -> 0f
+            }
+            val applyTransform = abs(scale - 1f) > 0.0005f || translateY > 0.05f
+            if (applyTransform) {
                 canvas.save()
-                canvas.scale(scale, scale, b.centerX(), b.centerY())
+                if (translateY > 0.05f) {
+                    canvas.translate(0f, translateY)
+                }
+                if (abs(scale - 1f) > 0.0005f) {
+                    canvas.scale(scale, scale, b.centerX(), b.centerY())
+                }
             }
 
-            // Bottom tactile shadow lip
-            if (!key.isPressed && hasShadow) {
-                theme.reusableRectF.set(
-                    b.left,
-                    b.top + theme.keyShadowHeight,
-                    b.right,
-                    b.bottom + theme.keyShadowHeight
-                )
-                canvas.drawRoundRect(theme.reusableRectF, radius, radius, theme.keyShadowPaint)
+            // Bottom tactile shadow lip (compresses smoothly on press when animation enabled)
+            if (hasShadow) {
+                val shadowH = if (key.isPressed) {
+                    if (animEnabled && maxDepthPx > 0.05f) theme.keyShadowHeight * 0.35f else 0f
+                } else {
+                    theme.keyShadowHeight
+                }
+                if (shadowH > 0.05f) {
+                    theme.reusableRectF.set(
+                        b.left,
+                        b.top + shadowH,
+                        b.right,
+                        b.bottom + shadowH
+                    )
+                    canvas.drawRoundRect(theme.reusableRectF, radius, radius, theme.keyShadowPaint)
+                }
             }
 
             // Main keycap fill
@@ -929,6 +1094,30 @@ class KeyboardCanvasView(context: Context) : View(context) {
                     canvas.drawRoundRect(b, radius, radius, theme.keyPressedPaint)
                     theme.keyPressedPaint.alpha = prevAlpha
                 }
+            }
+
+            // Optional Keycap Ripple Glow (clipped to rounded key bounds, zero-allocation)
+            if (rippleEnabled && (key.isPressed || releaseProgress >= 0f)) {
+                rippleClipPath.rewind()
+                rippleClipPath.addRoundRect(b, radius, radius, Path.Direction.CW)
+                canvas.save()
+                canvas.clipPath(rippleClipPath)
+                val rippleT = if (key.isPressed) 0.25f else (0.25f + 0.75f * releaseProgress)
+                val startR = b.height() * 0.25f
+                val endR = b.width() * 0.85f
+                val rippleR = startR + (endR - startR) * rippleT
+                val rippleAlpha = if (key.isPressed) {
+                    60
+                } else {
+                    ((1f - releaseProgress) * 85f).toInt().coerceIn(0, 255)
+                }
+                if (rippleAlpha > 0) {
+                    val prevRippleAlpha = accentTintPaint.alpha
+                    accentTintPaint.alpha = rippleAlpha
+                    canvas.drawCircle(b.centerX(), b.centerY(), rippleR, accentTintPaint)
+                    accentTintPaint.alpha = prevRippleAlpha
+                }
+                canvas.restore()
             }
 
             // Crisp hairline border
@@ -950,7 +1139,7 @@ class KeyboardCanvasView(context: Context) : View(context) {
                 }
             }
 
-            if (applyScale) {
+            if (applyTransform) {
                 canvas.restore()
             }
         }
@@ -958,6 +1147,10 @@ class KeyboardCanvasView(context: Context) : View(context) {
         // 3b. Draw One-Handed Mode Side Gutter controls (Expand & Flip) when active
         if (oneHandedMode != KeyboardPrefs.ONE_HANDED_OFF && !oneHandedGutterRect.isEmpty) {
             drawOneHandedGutter(canvas, hasShadow, hasBorder)
+        }
+
+        if (panelTransitionActive) {
+            canvas.restore()
         }
 
         // 4. Draw Enter Popup, Accent Popup, OR Key Preview Popup (100% zero-allocation)
@@ -968,7 +1161,25 @@ class KeyboardCanvasView(context: Context) : View(context) {
         } else if (keyPopupEnabled) {
             val activeKey = activePopupKey
             if (activeKey != null && activeKey.isPressed && activeKey.type == KeyModel.TYPE_NORMAL) {
-                drawKeyPreviewPopup(canvas, activeKey, radius)
+                drawKeyPreviewPopup(canvas, activeKey, radius, 1f, 1f)
+            } else if (animEnabled && animPopupFadeEnabled) {
+                val fadeKey = fadingPopupKey
+                if (fadeKey != null) {
+                    val elapsed = nowMs - popupFadeStartMs
+                    if (elapsed in 0L until POPUP_FADE_DURATION_MS) {
+                        val t = elapsed.toFloat() / POPUP_FADE_DURATION_MS.toFloat()
+                        val alphaFactor = (1f - t).coerceIn(0f, 1f)
+                        val popScale = 1f - 0.06f * t
+                        drawKeyPreviewPopup(canvas, fadeKey, radius, alphaFactor, popScale)
+                        needsNextFrame = true
+                    } else {
+                        fadingPopupKey = null
+                        popupFadeStartMs = 0L
+                    }
+                }
+            } else {
+                fadingPopupKey = null
+                popupFadeStartMs = 0L
             }
         }
 
@@ -1408,6 +1619,14 @@ class KeyboardCanvasView(context: Context) : View(context) {
         canvas.drawLine(cx + arm, cy - arm, cx - arm, cy + arm, paint)
     }
 
+    private fun drawChevronIcon(canvas: Canvas, cx: Float, cy: Float, s: Float, pointRight: Boolean, paint: Paint) {
+        val dir = if (pointRight) 1f else -1f
+        val xTip = cx + s * 0.42f * dir
+        val xTail = cx - s * 0.42f * dir
+        canvas.drawLine(xTail, cy - s * 0.85f, xTip, cy, paint)
+        canvas.drawLine(xTip, cy, xTail, cy + s * 0.85f, paint)
+    }
+
     private fun drawPushpinIcon(canvas: Canvas, cx: Float, cy: Float, r: Float, pinned: Boolean) {
         val strokePaint = if (pinned) accentStrokePaint else theme.iconSecondaryPaint
         val path = theme.reusablePath
@@ -1518,7 +1737,13 @@ class KeyboardCanvasView(context: Context) : View(context) {
         )
     }
 
-    private fun drawKeyPreviewPopup(canvas: Canvas, activeKey: KeyModel, radius: Float) {
+    private fun drawKeyPreviewPopup(
+        canvas: Canvas,
+        activeKey: KeyModel,
+        radius: Float,
+        alphaFactor: Float = 1f,
+        scaleFactor: Float = 1f
+    ) {
         val kb = activeKey.bounds
         val desiredPopH = kb.height() * 1.18f
         val rawTop = kb.top - desiredPopH - 6f * density
@@ -1529,6 +1754,25 @@ class KeyboardCanvasView(context: Context) : View(context) {
         val top = rawTop.coerceAtLeast(2f)
 
         theme.reusableRectF.set(left, top, left + popW, top + popH)
+
+        val applyScale = scaleFactor < 0.999f
+        if (applyScale) {
+            canvas.save()
+            canvas.scale(scaleFactor, scaleFactor, theme.reusableRectF.centerX(), theme.reusableRectF.bottom)
+        }
+
+        val applyAlpha = alphaFactor < 0.999f
+        val prevBgAlpha = theme.popupBgPaint.alpha
+        val prevBorderAlpha = theme.keyBorderPaint.alpha
+        val prevTextAlpha = theme.popupTextPaint.alpha
+        val prevSubAlpha = theme.popupSubTextPaint.alpha
+        if (applyAlpha) {
+            theme.popupBgPaint.alpha = (prevBgAlpha * alphaFactor).toInt().coerceIn(0, 255)
+            theme.keyBorderPaint.alpha = (prevBorderAlpha * alphaFactor).toInt().coerceIn(0, 255)
+            theme.popupTextPaint.alpha = (prevTextAlpha * alphaFactor).toInt().coerceIn(0, 255)
+            theme.popupSubTextPaint.alpha = (prevSubAlpha * alphaFactor).toInt().coerceIn(0, 255)
+        }
+
         canvas.drawRoundRect(theme.reusableRectF, radius * 1.35f, radius * 1.35f, theme.popupBgPaint)
         if (theme.keyBorderWidth > 0f && (theme.colorKeyBorder ushr 24) > 0) {
             canvas.drawRoundRect(theme.reusableRectF, radius * 1.35f, radius * 1.35f, theme.keyBorderPaint)
@@ -1552,6 +1796,16 @@ class KeyboardCanvasView(context: Context) : View(context) {
             val subX = theme.reusableRectF.right - popW * 0.22f
             val subY = theme.reusableRectF.top + popH * 0.27f
             canvas.drawText(sub, subX, subY, theme.popupSubTextPaint)
+        }
+
+        if (applyAlpha) {
+            theme.popupBgPaint.alpha = prevBgAlpha
+            theme.keyBorderPaint.alpha = prevBorderAlpha
+            theme.popupTextPaint.alpha = prevTextAlpha
+            theme.popupSubTextPaint.alpha = prevSubAlpha
+        }
+        if (applyScale) {
+            canvas.restore()
         }
     }
 
@@ -1643,10 +1897,105 @@ class KeyboardCanvasView(context: Context) : View(context) {
         canvas.restore()
     }
 
-    private fun drawSuggestionStrip(canvas: Canvas) {
+    private fun populateIdleStripActions(activeSugCount: Int): Int {
+        var n = 0
+        if (stripToolbarForcedOpen && activeSugCount > 0) {
+            idleStripActions[n++] = STRIP_ACTION_TOGGLE_BAR
+        }
+        idleStripActions[n++] = STRIP_ACTION_CLIPBOARD
+        if (emojiButtonMode == KeyboardPrefs.EMOJI_BTN_TOP_BAR) {
+            idleStripActions[n++] = STRIP_ACTION_EMOJI
+        }
+        idleStripActions[n++] = STRIP_ACTION_SEARCH_EMOJI
+        if (layout.hasMultipleLanguages) {
+            idleStripActions[n++] = STRIP_ACTION_LANG_PILL
+        }
+        idleStripActions[n++] = STRIP_ACTION_ONE_HANDED
+        if (showSettingsKey && n < MAX_IDLE_STRIP_ACTIONS) {
+            idleStripActions[n++] = STRIP_ACTION_SETTINGS
+        }
+        idleStripActionCount = n
+        return n
+    }
+
+    private fun computeSuggestionSlots(sm: SuggestionManager, w: Float) {
+        val count = sm.activeSlotCount.coerceIn(0, 3)
+        if (count <= 0) {
+            sugVisualSlotCount = 0
+            return
+        }
+        val sugLeft = 38f * density
+        val sugRight = (w - 6f * density).coerceAtLeast(sugLeft + 1f)
+        val sugW = sugRight - sugLeft
+        val primarySrc = if (sm.autoCorrectSlotIndex in 0 until count) sm.autoCorrectSlotIndex else 0
+
+        when (count) {
+            1 -> {
+                val pillW = sugW * 0.52f
+                val cx = (sugLeft + sugRight) * 0.5f
+                sugVisualSlotSrc[0] = primarySrc
+                sugVisualSlotLeft[0] = cx - pillW * 0.5f
+                sugVisualSlotRight[0] = cx + pillW * 0.5f
+                sugVisualSlotPrimary[0] = true
+                sugVisualSlotCount = 1
+            }
+            2 -> {
+                val otherSrc = if (primarySrc == 0) 1 else 0
+                val sideW = sugW * 0.30f
+                val centerW = sugW * 0.40f
+                sugVisualSlotSrc[0] = otherSrc
+                sugVisualSlotLeft[0] = sugLeft
+                sugVisualSlotRight[0] = sugLeft + sideW
+                sugVisualSlotPrimary[0] = false
+
+                sugVisualSlotSrc[1] = primarySrc
+                sugVisualSlotLeft[1] = sugLeft + sideW
+                sugVisualSlotRight[1] = sugLeft + sideW + centerW
+                sugVisualSlotPrimary[1] = true
+                sugVisualSlotCount = 2
+            }
+            else -> {
+                val other0: Int
+                val other1: Int
+                when (primarySrc) {
+                    0 -> {
+                        other0 = 1
+                        other1 = 2
+                    }
+                    1 -> {
+                        other0 = 0
+                        other1 = 2
+                    }
+                    else -> {
+                        other0 = 0
+                        other1 = 1
+                    }
+                }
+                val sideW = sugW * 0.30f
+                val centerW = sugW * 0.40f
+                sugVisualSlotSrc[0] = other0
+                sugVisualSlotLeft[0] = sugLeft
+                sugVisualSlotRight[0] = sugLeft + sideW
+                sugVisualSlotPrimary[0] = false
+
+                sugVisualSlotSrc[1] = primarySrc
+                sugVisualSlotLeft[1] = sugLeft + sideW
+                sugVisualSlotRight[1] = sugLeft + sideW + centerW
+                sugVisualSlotPrimary[1] = true
+
+                sugVisualSlotSrc[2] = other1
+                sugVisualSlotLeft[2] = sugLeft + sideW + centerW
+                sugVisualSlotRight[2] = sugRight
+                sugVisualSlotPrimary[2] = false
+                sugVisualSlotCount = 3
+            }
+        }
+    }
+
+    private fun drawSuggestionStrip(canvas: Canvas, nowMs: Long): Boolean {
         if (isEmojiSearchMode) {
             drawEmojiSearchStrip(canvas)
-            return
+            return false
         }
 
         val w = width.toFloat()
@@ -1657,145 +2006,354 @@ class KeyboardCanvasView(context: Context) : View(context) {
         val sm = suggestionManager
         val count = sm?.activeSlotCount ?: 0
         if (count <= 0) {
-            if (!showTopUtilityBar) {
-                // Ultra-clean minimal blank strip when idle (prevents height jumping while typing)
-                return
+            stripToolbarForcedOpen = false
+        }
+        val showingSuggestions = (count > 0 && !stripToolbarForcedOpen)
+        if (showingSuggestions != lastStripWasSuggestions) {
+            lastStripWasSuggestions = showingSuggestions
+            if (keypressAnimationEnabled && animPanelTransitionEnabled) {
+                barTransitionStartMs = if (nowMs > 0L) nowMs else SystemClock.uptimeMillis()
+            } else {
+                barTransitionStartMs = 0L
             }
-            // Idle utility bar (100% configurable):
-            // [Clipboard] [optional Emoji] | Center: Language | [optional EN/VI pill] [One-Handed] [optional Settings Gear]
+        }
+
+        var barAnimActive = false
+        if (keypressAnimationEnabled && animPanelTransitionEnabled && barTransitionStartMs > 0L) {
+            val elapsed = nowMs - barTransitionStartMs
+            if (elapsed in 0L until PANEL_TRANSITION_MS) {
+                val t = elapsed.toFloat() / PANEL_TRANSITION_MS.toFloat()
+                val inv = 1f - t
+                val ease = 1f - inv * inv * inv
+                val dy = (1f - ease) * 4f * density
+                val sc = 0.985f + 0.015f * ease
+                canvas.save()
+                canvas.clipRect(0f, 0f, w, h - density)
+                canvas.translate(0f, dy)
+                canvas.scale(sc, sc, w * 0.5f, (h - density) * 0.5f)
+                barAnimActive = true
+            } else {
+                barTransitionStartMs = 0L
+            }
+        } else if (!keypressAnimationEnabled || !animPanelTransitionEnabled) {
+            barTransitionStartMs = 0L
+        }
+
+        val cy = (h - density) * 0.5f
+        val hasBorder = theme.keyBorderWidth > 0f && (theme.colorKeyBorder ushr 24) > 0
+
+        if (!showingSuggestions) {
+            if (!showTopUtilityBar) {
+                if (barAnimActive) canvas.restore()
+                return barAnimActive
+            }
+
+            val suggestedClip = if (!stripToolbarForcedOpen) {
+                clipboardManager?.getLatestSuggestibleClip()
+            } else {
+                null
+            }
             val btnW = stripSideBtnWidthPx
-            val cy = h * 0.5f
-            val hasBorder = theme.keyBorderWidth > 0f && (theme.colorKeyBorder ushr 24) > 0
             val showTopEmoji = (emojiButtonMode == KeyboardPrefs.EMOJI_BTN_TOP_BAR)
             val leftReserved = if (showTopEmoji) btnW * 2f else btnW
             val settingsW = if (showSettingsKey) btnW else 0f
             val oneHandedW = btnW
             val langPillW = if (layout.hasMultipleLanguages) stripLangBtnWidthPx else 0f
             val rightReserved = settingsW + oneHandedW + langPillW
-
-            // 1. Far-left slot: Clipboard icon
-            if (pressedStripAction == STRIP_ACTION_CLIPBOARD) {
-                canvas.drawRect(0f, 0f, btnW, h - density, theme.keyPressedPaint)
-            }
-            drawClipboardIcon(canvas, btnW * 0.5f, cy, 8.2f * density, theme.iconSecondaryPaint)
-            if (clipboardManager?.getClipItems()?.isNotEmpty() == true) {
-                canvas.drawCircle(btnW * 0.5f + 7.2f * density, cy - 7.2f * density, 2.2f * density, theme.accentPaint)
-            }
-
-            // 2. Optional second-left slot: Monochrome Emoji vector smiley
-            if (showTopEmoji) {
-                if (pressedStripAction == STRIP_ACTION_EMOJI) {
-                    canvas.drawRect(btnW, 0f, btnW * 2f, h - density, theme.keyPressedPaint)
-                }
-                val prevFillColor = theme.iconFillPaint.color
-                theme.iconFillPaint.color = theme.colorTextSecondary
-                drawEmojiSmileyIcon(canvas, btnW * 1.5f, cy, 8.2f * density, theme.iconSecondaryPaint, theme.iconFillPaint)
-                theme.iconFillPaint.color = prevFillColor
-            }
-
-            // 3. Optional far-right slot: Settings gear
-            if (showSettingsKey) {
-                if (pressedStripAction == STRIP_ACTION_SETTINGS) {
-                    canvas.drawRect(w - btnW, 0f, w, h - density, theme.keyPressedPaint)
-                }
-                drawGearIcon(canvas, w - btnW * 0.5f, cy, 8.2f * density, theme.iconSecondaryPaint)
-            }
-
-            // 3b. One-Handed Mode 1-tap toggle vector button (left of Settings gear)
-            val ohRight = w - settingsW
-            val ohLeft = ohRight - oneHandedW
-            val ohActive = (oneHandedMode != KeyboardPrefs.ONE_HANDED_OFF)
-            if (pressedStripAction == STRIP_ACTION_ONE_HANDED) {
-                canvas.drawRect(ohLeft, 0f, ohRight, h - density, theme.keyPressedPaint)
-            } else if (ohActive) {
-                val pillPadH = 5f * density
-                val pillPadV = 5.5f * density
-                theme.reusableRectF.set(ohLeft + pillPadH, pillPadV, ohRight - pillPadH, h - pillPadV)
-                val pillR = theme.reusableRectF.height() * 0.5f
-                canvas.drawRoundRect(theme.reusableRectF, pillR, pillR, accentTintPaint)
-            }
-            drawOneHandedIcon(canvas, (ohLeft + ohRight) * 0.5f, cy, 8.2f * density, ohActive)
-
-            // 4. Optional language pill (only when multiple languages enabled)
-            if (layout.hasMultipleLanguages) {
-                val pillSlotLeft = w - rightReserved
-                val pillSlotRight = ohLeft
-                val pillCx = (pillSlotLeft + pillSlotRight) * 0.5f
-                val pillW = 34f * density
-                val pillH = 22f * density
-                val pillR = pillH * 0.5f
-                theme.reusableRectF.set(pillCx - pillW * 0.5f, cy - pillH * 0.5f, pillCx + pillW * 0.5f, cy + pillH * 0.5f)
-                val pillBgPaint = if (pressedStripAction == STRIP_ACTION_LANG_PILL) theme.keyPressedPaint else theme.keySpecialPaint
-                canvas.drawRoundRect(theme.reusableRectF, pillR, pillR, pillBgPaint)
-                if (hasBorder) {
-                    canvas.drawRoundRect(theme.reusableRectF, pillR, pillR, theme.keyBorderPaint)
-                }
-                val codePaint = theme.textSecondaryPaint
-                val prevCodeBold = codePaint.isFakeBoldText
-                codePaint.isFakeBoldText = true
-                val codeBase = cy - (codePaint.descent() + codePaint.ascent()) * 0.5f
-                canvas.drawText(layout.activeLanguage.shortCode, pillCx, codeBase, codePaint)
-                codePaint.isFakeBoldText = prevCodeBold
-            }
-
-            // 5. Center: Active language name (tappable to cycle when multiple languages enabled)
             val centerLeft = leftReserved
             val centerRight = w - rightReserved
-            if (centerRight > centerLeft + 24f * density) {
-                if (pressedStripAction == STRIP_ACTION_LANG_CENTER && layout.hasMultipleLanguages) {
-                    canvas.drawRect(centerLeft, 0f, centerRight, h - density, theme.keyPressedPaint)
+
+            if (suggestedClip != null && centerRight - centerLeft >= 88f * density) {
+                // Case 1: Quick-Paste Pill in center between [Clipboard, optional Emoji] and [optional Lang, One-Handed, optional Settings]
+                val iconHighlightR = minOf(btnW * 0.42f, (h - density) * 0.44f)
+
+                // Clipboard
+                if (pressedStripAction == STRIP_ACTION_CLIPBOARD) {
+                    canvas.drawCircle(btnW * 0.5f, cy, iconHighlightR, theme.keyPressedPaint)
                 }
-                val centerCx = (centerLeft + centerRight) * 0.5f
-                val availW = (centerRight - centerLeft - 10f * density).coerceAtLeast(16f * density)
-                val langName = layout.activeLanguage.nativeName
-                val paint = theme.textSecondaryPaint
-                val baseline = cy - (paint.descent() + paint.ascent()) * 0.5f
-                val measured = paint.measureText(langName)
-                if (measured <= availW) {
-                    canvas.drawText(langName, centerCx, baseline, paint)
+                drawClipboardIcon(canvas, btnW * 0.5f, cy, 8.2f * density, theme.iconSecondaryPaint)
+                if (clipboardManager?.getClipItems()?.isNotEmpty() == true) {
+                    canvas.drawCircle(btnW * 0.5f + 7.2f * density, cy - 7.2f * density, 2.2f * density, theme.accentPaint)
+                }
+
+                // Optional Emoji
+                if (showTopEmoji) {
+                    if (pressedStripAction == STRIP_ACTION_EMOJI) {
+                        canvas.drawCircle(btnW * 1.5f, cy, iconHighlightR, theme.keyPressedPaint)
+                    }
+                    val prevFillColor = theme.iconFillPaint.color
+                    theme.iconFillPaint.color = theme.colorTextSecondary
+                    drawEmojiSmileyIcon(canvas, btnW * 1.5f, cy, 8.2f * density, theme.iconSecondaryPaint, theme.iconFillPaint)
+                    theme.iconFillPaint.color = prevFillColor
+                }
+
+                // Optional Settings
+                if (showSettingsKey) {
+                    if (pressedStripAction == STRIP_ACTION_SETTINGS) {
+                        canvas.drawCircle(w - btnW * 0.5f, cy, iconHighlightR, theme.keyPressedPaint)
+                    }
+                    drawGearIcon(canvas, w - btnW * 0.5f, cy, 8.2f * density, theme.iconSecondaryPaint)
+                }
+
+                // One-Handed Mode
+                val ohRight = w - settingsW
+                val ohLeft = ohRight - oneHandedW
+                val ohCx = (ohLeft + ohRight) * 0.5f
+                val ohActive = (oneHandedMode != KeyboardPrefs.ONE_HANDED_OFF)
+                if (pressedStripAction == STRIP_ACTION_ONE_HANDED) {
+                    canvas.drawCircle(ohCx, cy, iconHighlightR, theme.keyPressedPaint)
+                } else if (ohActive) {
+                    val pillPadH = 5f * density
+                    val pillPadV = 5.5f * density
+                    theme.reusableRectF.set(ohLeft + pillPadH, pillPadV, ohRight - pillPadH, h - density - pillPadV)
+                    val pillR = theme.reusableRectF.height() * 0.5f
+                    canvas.drawRoundRect(theme.reusableRectF, pillR, pillR, accentTintPaint)
+                }
+                drawOneHandedIcon(canvas, ohCx, cy, 8.2f * density, ohActive)
+
+                // Optional Language Pill
+                if (layout.hasMultipleLanguages) {
+                    val pillSlotLeft = w - rightReserved
+                    val pillCx = (pillSlotLeft + ohLeft) * 0.5f
+                    drawLangCodePill(canvas, pillCx, cy, pressedStripAction == STRIP_ACTION_LANG_PILL, hasBorder)
+                }
+
+                // Center Quick-Paste Pill (with real rounded micro-thumbnail for images/screenshots!)
+                activeQuickPasteClip = suggestedClip
+                val pillPadH = 4f * density
+                val pillH = (h - 9f * density).coerceAtLeast(22f * density)
+                val pillTop = (h - density - pillH) * 0.5f
+                val pillBottom = pillTop + pillH
+                val pillLeft = centerLeft + pillPadH
+                val pillRight = centerRight - pillPadH
+                val pillR = pillH * 0.5f
+                quickPastePillRect.set(pillLeft, pillTop, pillRight, pillBottom)
+
+                val dismissW = 28f * density
+                quickPasteDismissRect.set(pillRight - dismissW, 0f, pillRight + pillPadH, h - density)
+
+                val pillFill = if (pressedStripAction == STRIP_ACTION_QUICK_PASTE) {
+                    theme.keyPressedPaint
                 } else {
-                    val ellipsisW = paint.measureText(ELLIPSIS)
-                    val fitCount = paint.breakText(langName, 0, langName.length, true, (availW - ellipsisW).coerceAtLeast(4f), null)
-                    val fitW = paint.measureText(langName, 0, fitCount)
-                    val startX = centerCx - (fitW + ellipsisW) * 0.5f
-                    val prevAlign = paint.textAlign
-                    paint.textAlign = Paint.Align.LEFT
-                    canvas.drawText(langName, 0, fitCount, startX, baseline, paint)
-                    canvas.drawText(ELLIPSIS, startX + fitW, baseline, paint)
-                    paint.textAlign = prevAlign
+                    accentTintPaint
+                }
+                canvas.drawRoundRect(quickPastePillRect, pillR, pillR, pillFill)
+                canvas.drawRoundRect(quickPastePillRect, pillR, pillR, accentBorderPaint)
+
+                val pillCy = (pillTop + pillBottom) * 0.5f
+                val textLeft: Float
+                if (suggestedClip.isImage) {
+                    val uriStr = suggestedClip.imageUri
+                    val bmp = if (!uriStr.isNullOrEmpty()) getOrDecodeClipThumbnail(uriStr) else null
+                    if (bmp != null && !bmp.isRecycled) {
+                        val thumbSide = 20f * density
+                        val thumbR = 4f * density
+                        val thumbLeft = pillLeft + 4.5f * density
+                        val thumbTop = pillCy - thumbSide * 0.5f
+                        clipThumbDstRect.set(thumbLeft, thumbTop, thumbLeft + thumbSide, thumbTop + thumbSide)
+                        val bw = bmp.width
+                        val bh = bmp.height
+                        val cropSide = minOf(bw, bh)
+                        val sx = (bw - cropSide) / 2
+                        val sy = (bh - cropSide) / 2
+                        clipThumbSrcRect.set(sx, sy, sx + cropSide, sy + cropSide)
+
+                        theme.reusablePath.reset()
+                        theme.reusablePath.addRoundRect(clipThumbDstRect, thumbR, thumbR, Path.Direction.CW)
+                        canvas.save()
+                        canvas.clipPath(theme.reusablePath)
+                        canvas.drawBitmap(bmp, clipThumbSrcRect, clipThumbDstRect, clipThumbPaint)
+                        canvas.restore()
+                        textLeft = thumbLeft + thumbSide + 6f * density
+                    } else {
+                        val iconCx = pillLeft + 13.5f * density
+                        drawImagePlaceholderIcon(canvas, iconCx, pillCy, 5.8f * density, accentStrokePaint)
+                        textLeft = iconCx + 9.5f * density
+                    }
+                } else {
+                    val iconCx = pillLeft + 13.5f * density
+                    drawClipboardIcon(canvas, iconCx, pillCy, 5.8f * density, accentStrokePaint)
+                    textLeft = iconCx + 9.5f * density
+                }
+
+                val closeCx = pillRight - 13f * density
+                if (pressedStripAction == STRIP_ACTION_QUICK_PASTE_DISMISS) {
+                    canvas.drawCircle(closeCx, pillCy, 9.5f * density, theme.keyPressedPaint)
+                }
+                drawCloseXIcon(canvas, closeCx, pillCy, 3.8f * density, theme.iconSecondaryPaint)
+
+                val textRight = closeCx - 9.5f * density
+                val availW = (textRight - textLeft).coerceAtLeast(12f * density)
+                val baseline = pillCy - (quickPasteTextPaint.descent() + quickPasteTextPaint.ascent()) * 0.5f
+
+                canvas.save()
+                canvas.clipRect(textLeft, pillTop, textRight, pillBottom)
+                if (suggestedClip.isImage) {
+                    val label = if (suggestedClip.isScreenshot) CLIP_SCREENSHOT_LABEL else CLIP_IMAGE_LABEL
+                    canvas.drawText(label, textLeft, baseline, quickPasteTextPaint)
+                } else {
+                    val raw = suggestedClip.text ?: ""
+                    var start = 0
+                    val len = raw.length
+                    while (start < len && raw[start] <= ' ') start++
+                    var end = start
+                    var hasMore = false
+                    while (end < len) {
+                        val ch = raw[end]
+                        if (ch == '\n' || ch == '\r') {
+                            hasMore = true
+                            break
+                        }
+                        end++
+                    }
+                    while (end > start && raw[end - 1] <= ' ') end--
+
+                    if (end > start) {
+                        val measured = quickPasteTextPaint.measureText(raw, start, end)
+                        if (!hasMore && measured <= availW) {
+                            canvas.drawText(raw, start, end, textLeft, baseline, quickPasteTextPaint)
+                        } else {
+                            val ellipsisW = quickPasteTextPaint.measureText(ELLIPSIS)
+                            val fitCount = quickPasteTextPaint.breakText(
+                                raw,
+                                start,
+                                end,
+                                true,
+                                (availW - ellipsisW).coerceAtLeast(4f),
+                                null
+                            )
+                            canvas.drawText(raw, start, start + fitCount, textLeft, baseline, quickPasteTextPaint)
+                            val fitW = quickPasteTextPaint.measureText(raw, start, start + fitCount)
+                            canvas.drawText(ELLIPSIS, textLeft + fitW, baseline, quickPasteTextPaint)
+                        }
+                    }
+                }
+                canvas.restore()
+            } else {
+                // Case 2: Evenly-spaced full-width utility bar (zero wasted language text!)
+                activeQuickPasteClip = null
+                quickPastePillRect.setEmpty()
+                quickPasteDismissRect.setEmpty()
+
+                val n = populateIdleStripActions(count)
+                val slotW = w / n.toFloat()
+                val circleR = minOf(slotW * 0.40f, (h - density) * 0.43f)
+
+                for (i in 0 until n) {
+                    val action = idleStripActions[i]
+                    val cx = slotW * (i + 0.5f)
+                    val isPressed = (pressedStripAction == action)
+                    when (action) {
+                        STRIP_ACTION_TOGGLE_BAR -> {
+                            val bg = if (isPressed) theme.keyPressedPaint else theme.keySpecialPaint
+                            val prevA = bg.alpha
+                            if (!isPressed) bg.alpha = (prevA * 0.65f).toInt().coerceIn(0, 255)
+                            canvas.drawCircle(cx, cy, circleR * 0.88f, bg)
+                            if (!isPressed) bg.alpha = prevA
+                            drawChevronIcon(canvas, cx, cy, 4.6f * density, pointRight = false, theme.iconPaint)
+                        }
+                        STRIP_ACTION_CLIPBOARD -> {
+                            if (isPressed) canvas.drawCircle(cx, cy, circleR, theme.keyPressedPaint)
+                            drawClipboardIcon(canvas, cx, cy, 8.2f * density, theme.iconSecondaryPaint)
+                            if (clipboardManager?.getClipItems()?.isNotEmpty() == true) {
+                                canvas.drawCircle(cx + 7.2f * density, cy - 7.2f * density, 2.2f * density, theme.accentPaint)
+                            }
+                        }
+                        STRIP_ACTION_EMOJI -> {
+                            if (isPressed) canvas.drawCircle(cx, cy, circleR, theme.keyPressedPaint)
+                            val prevFillColor = theme.iconFillPaint.color
+                            theme.iconFillPaint.color = theme.colorTextSecondary
+                            drawEmojiSmileyIcon(canvas, cx, cy, 8.2f * density, theme.iconSecondaryPaint, theme.iconFillPaint)
+                            theme.iconFillPaint.color = prevFillColor
+                        }
+                        STRIP_ACTION_SEARCH_EMOJI -> {
+                            if (isPressed) canvas.drawCircle(cx, cy, circleR, theme.keyPressedPaint)
+                            drawSearchGlassIcon(canvas, cx, cy, 7.6f * density, theme.iconSecondaryPaint)
+                        }
+                        STRIP_ACTION_LANG_PILL -> {
+                            drawLangCodePill(canvas, cx, cy, isPressed, hasBorder)
+                        }
+                        STRIP_ACTION_ONE_HANDED -> {
+                            val ohActive = (oneHandedMode != KeyboardPrefs.ONE_HANDED_OFF)
+                            if (isPressed) {
+                                canvas.drawCircle(cx, cy, circleR, theme.keyPressedPaint)
+                            } else if (ohActive) {
+                                val pillHalfW = 16f * density
+                                val pillHalfH = 12.5f * density
+                                theme.reusableRectF.set(cx - pillHalfW, cy - pillHalfH, cx + pillHalfW, cy + pillHalfH)
+                                canvas.drawRoundRect(theme.reusableRectF, pillHalfH, pillHalfH, accentTintPaint)
+                            }
+                            drawOneHandedIcon(canvas, cx, cy, 8.2f * density, ohActive)
+                        }
+                        STRIP_ACTION_SETTINGS -> {
+                            if (isPressed) canvas.drawCircle(cx, cy, circleR, theme.keyPressedPaint)
+                            drawGearIcon(canvas, cx, cy, 8.2f * density, theme.iconSecondaryPaint)
+                        }
+                    }
                 }
             }
-            return
-        }
-        if (sm == null) return
 
-        val slotW = w / 3f
-        val padV = 7f * density
-        val maxTextW = (slotW - 14f * density).coerceAtLeast(16f * density)
+            if (barAnimActive) canvas.restore()
+            return barAnimActive
+        }
+
+        if (sm == null) {
+            if (barAnimActive) canvas.restore()
+            return barAnimActive
+        }
+        activeQuickPasteClip = null
+        quickPastePillRect.setEmpty()
+        quickPasteDismissRect.setEmpty()
+
+        // Active Typing State: Left circular '>' toggle button + Zero-Scroll Center-First Suggestion Bar
+        val toggleW = 38f * density
+        val toggleCx = toggleW * 0.5f
+        val toggleR = 12.5f * density
+        if (pressedStripAction == STRIP_ACTION_TOGGLE_BAR) {
+            canvas.drawCircle(toggleCx, cy, toggleR, theme.keyPressedPaint)
+        } else {
+            val prevA = theme.keySpecialPaint.alpha
+            theme.keySpecialPaint.alpha = (prevA * 0.60f).toInt().coerceIn(0, 255)
+            canvas.drawCircle(toggleCx, cy, toggleR, theme.keySpecialPaint)
+            theme.keySpecialPaint.alpha = prevA
+        }
+        drawChevronIcon(canvas, toggleCx, cy, 4.4f * density, pointRight = true, theme.iconSecondaryPaint)
+
+        computeSuggestionSlots(sm, w)
+        val pillPadH = 3f * density
+        val pillPadV = 5f * density
+        val pillH = (h - density - pillPadV * 2f).coerceAtLeast(16f * density)
+        val pillR = pillH * 0.5f
         val ellipsisW = theme.suggestionTextPaint.measureText(ELLIPSIS)
 
-        for (i in 0 until count) {
-            val left = i * slotW
-            val right = left + slotW
-
-            if (i == pressedSuggestionIndex) {
-                canvas.drawRect(left, 0f, right, h - density, theme.keyPressedPaint)
-            }
-
-            if (i > 0) {
-                canvas.drawRect(left, padV, left + density, h - padV, theme.stripDividerPaint)
-            }
-
-            val word = sm.slots[i]
+        for (v in 0 until sugVisualSlotCount) {
+            val srcIdx = sugVisualSlotSrc[v]
+            if (srcIdx !in 0 until count) continue
+            val word = sm.slots[srcIdx]
             if (word.isEmpty()) continue
-            val paint = if (i == sm.autoCorrectSlotIndex) theme.suggestionBoldPaint else theme.suggestionTextPaint
-            val baseline = h * 0.5f - (paint.descent() + paint.ascent()) * 0.5f
+
+            val left = sugVisualSlotLeft[v]
+            val right = sugVisualSlotRight[v]
+            val slotW = right - left
+            val isPrimary = sugVisualSlotPrimary[v]
+            val isPressed = (srcIdx == pressedSuggestionIndex)
+
+            theme.reusableRectF.set(left + pillPadH, pillPadV, right - pillPadH, h - density - pillPadV)
+            if (isPressed) {
+                canvas.drawRoundRect(theme.reusableRectF, pillR, pillR, theme.keyPressedPaint)
+            } else if (isPrimary) {
+                canvas.drawRoundRect(theme.reusableRectF, pillR, pillR, accentTintPaint)
+                canvas.drawRoundRect(theme.reusableRectF, pillR, pillR, accentBorderPaint)
+            }
+
+            val paint = if (isPrimary) theme.suggestionBoldPaint else theme.suggestionTextPaint
+            val maxTextW = (slotW - pillPadH * 2f - 12f * density).coerceAtLeast(16f * density)
+            val baseline = cy - (paint.descent() + paint.ascent()) * 0.5f
             val measured = paint.measureText(word)
 
             if (measured <= maxTextW) {
-                canvas.drawText(word, left + slotW * 0.5f, baseline, paint)
+                canvas.drawText(word, (left + right) * 0.5f, baseline, paint)
             } else {
-                // Zero-allocation width clamping with crisp ellipsis
                 val fitCount = paint.breakText(word, 0, word.length, true, (maxTextW - ellipsisW).coerceAtLeast(4f), null)
                 val fitW = paint.measureText(word, 0, fitCount)
                 val totalW = fitW + ellipsisW
@@ -1807,6 +2365,27 @@ class KeyboardCanvasView(context: Context) : View(context) {
                 paint.textAlign = prevAlign
             }
         }
+
+        if (barAnimActive) canvas.restore()
+        return barAnimActive
+    }
+
+    private fun drawLangCodePill(canvas: Canvas, cx: Float, cy: Float, isPressed: Boolean, hasBorder: Boolean) {
+        val pillW = 34f * density
+        val pillH = 22f * density
+        val pillR = pillH * 0.5f
+        theme.reusableRectF.set(cx - pillW * 0.5f, cy - pillH * 0.5f, cx + pillW * 0.5f, cy + pillH * 0.5f)
+        val pillBgPaint = if (isPressed) theme.keyPressedPaint else theme.keySpecialPaint
+        canvas.drawRoundRect(theme.reusableRectF, pillR, pillR, pillBgPaint)
+        if (hasBorder) {
+            canvas.drawRoundRect(theme.reusableRectF, pillR, pillR, theme.keyBorderPaint)
+        }
+        val codePaint = theme.textSecondaryPaint
+        val prevCodeBold = codePaint.isFakeBoldText
+        codePaint.isFakeBoldText = true
+        val codeBase = cy - (codePaint.descent() + codePaint.ascent()) * 0.5f
+        canvas.drawText(layout.activeLanguage.shortCode, cx, codeBase, codePaint)
+        codePaint.isFakeBoldText = prevCodeBold
     }
 
     // --- INLINE CANVAS CLIPBOARD PICKER OVERLAY (ZERO EXTRA VIEWS, LAZY MICRO-THUMBNAILS) ---
@@ -2256,12 +2835,15 @@ class KeyboardCanvasView(context: Context) : View(context) {
         exitEmojiSearchMode(notifyInvalidate = false)
         resetAllTouches()
         clearKeyAnimations()
+        stripToolbarForcedOpen = false
+        clipboardManager?.scanRecentScreenshots()
         isClipboardOpen = true
         clipScrollY = 0f
         clipPressedIndex = -1
         clipPressedAction = 0
         clipLongPressTriggered = false
         clipHeaderBtnPressed = 0
+        triggerPanelTransition()
         invalidate()
     }
 
@@ -2273,6 +2855,7 @@ class KeyboardCanvasView(context: Context) : View(context) {
         clipPressedAction = 0
         clipLongPressTriggered = false
         clipHeaderBtnPressed = 0
+        triggerPanelTransition()
         invalidate()
     }
 
@@ -2363,6 +2946,8 @@ class KeyboardCanvasView(context: Context) : View(context) {
                             handleEmojiSearchStripMove(sx, sy)
                         } else if (sy > currentStripHeight + touchSlop) {
                             // Dragged vertically out of suggestion strip -> cancel selection cleanly
+                            mainHandler.removeCallbacks(stripLongPressRunnable)
+                            stripLongPressTriggered = false
                             pressedSuggestionIndex = -1
                             pressedStripAction = STRIP_ACTION_NONE
                             stripPointerId = -1
@@ -2490,6 +3075,7 @@ class KeyboardCanvasView(context: Context) : View(context) {
 
         when (key.type) {
             KeyModel.TYPE_DELETE -> {
+                stripToolbarForcedOpen = false
                 deleteSlot = slot
                 deleteSwipeTriggered = false
                 backspaceDownUptimeMs = SystemClock.uptimeMillis()
@@ -2781,6 +3367,11 @@ class KeyboardCanvasView(context: Context) : View(context) {
                 }
             }
             if (activePopupKey === key) {
+                if (keypressAnimationEnabled && animPopupFadeEnabled && keyPopupEnabled && key.type == KeyModel.TYPE_NORMAL) {
+                    fadingPopupKey = key
+                    popupFadeStartMs = SystemClock.uptimeMillis()
+                    postInvalidateOnAnimation()
+                }
                 activePopupKey = findLatestPressedNormalKey()
                 popupLongPressTriggered = false
             }
@@ -2847,38 +3438,83 @@ class KeyboardCanvasView(context: Context) : View(context) {
     private fun handleStripDownOrMove(x: Float, y: Float) {
         val sm = suggestionManager
         val count = sm?.activeSlotCount ?: 0
-        if (count > 0 && width > 0) {
+        if (count <= 0) {
+            stripToolbarForcedOpen = false
+        }
+        val showingSuggestions = (count > 0 && !stripToolbarForcedOpen)
+
+        if (showingSuggestions && sm != null && width > 0) {
+            val toggleW = 38f * density
+            if (x < toggleW) {
+                mainHandler.removeCallbacks(stripLongPressRunnable)
+                pressedSuggestionIndex = -1
+                pressedStripAction = STRIP_ACTION_TOGGLE_BAR
+                return
+            }
+
             pressedStripAction = STRIP_ACTION_NONE
-            val slotW = width / 3f
-            val idx = (x / slotW).toInt().coerceIn(0, 2)
-            pressedSuggestionIndex = if (idx < count) idx else -1
+            computeSuggestionSlots(sm, width.toFloat())
+            var nextSrc = -1
+            for (v in 0 until sugVisualSlotCount) {
+                if (x >= sugVisualSlotLeft[v] && x <= sugVisualSlotRight[v]) {
+                    nextSrc = sugVisualSlotSrc[v]
+                    break
+                }
+            }
+            if (nextSrc != pressedSuggestionIndex) {
+                mainHandler.removeCallbacks(stripLongPressRunnable)
+                pressedSuggestionIndex = nextSrc
+                if (nextSrc >= 0 && !stripLongPressTriggered) {
+                    mainHandler.postDelayed(stripLongPressRunnable, longPressDelayMs)
+                }
+            }
             return
         }
 
+        mainHandler.removeCallbacks(stripLongPressRunnable)
         pressedSuggestionIndex = -1
         if (!showTopUtilityBar) {
             pressedStripAction = STRIP_ACTION_NONE
             return
         }
         if (y < currentStripHeight && width > 0) {
-            val btnW = stripSideBtnWidthPx
             val w = width.toFloat()
-            val showTopEmoji = (emojiButtonMode == KeyboardPrefs.EMOJI_BTN_TOP_BAR)
-            val leftReserved = if (showTopEmoji) btnW * 2f else btnW
-            val settingsW = if (showSettingsKey) btnW else 0f
-            val oneHandedW = btnW
-            val multiLang = layout.hasMultipleLanguages
-            val langPillW = if (multiLang) stripLangBtnWidthPx else 0f
-            val rightReserved = settingsW + oneHandedW + langPillW
-            val ohLeft = w - settingsW - oneHandedW
-            pressedStripAction = when {
-                x < btnW -> STRIP_ACTION_CLIPBOARD
-                showTopEmoji && x < btnW * 2f -> STRIP_ACTION_EMOJI
-                showSettingsKey && x >= w - settingsW -> STRIP_ACTION_SETTINGS
-                x >= ohLeft && x < w - settingsW -> STRIP_ACTION_ONE_HANDED
-                multiLang && x >= w - rightReserved && x < ohLeft -> STRIP_ACTION_LANG_PILL
-                multiLang && x >= leftReserved && x < w - rightReserved -> STRIP_ACTION_LANG_CENTER
-                else -> STRIP_ACTION_NONE
+            if (activeQuickPasteClip != null && !quickPastePillRect.isEmpty) {
+                // Case 1: Quick-Paste Pill layout
+                val btnW = stripSideBtnWidthPx
+                val showTopEmoji = (emojiButtonMode == KeyboardPrefs.EMOJI_BTN_TOP_BAR)
+                val leftReserved = if (showTopEmoji) btnW * 2f else btnW
+                val settingsW = if (showSettingsKey) btnW else 0f
+                val oneHandedW = btnW
+                val multiLang = layout.hasMultipleLanguages
+                val langPillW = if (multiLang) stripLangBtnWidthPx else 0f
+                val rightReserved = settingsW + oneHandedW + langPillW
+                val ohLeft = w - settingsW - oneHandedW
+                pressedStripAction = when {
+                    x < btnW -> STRIP_ACTION_CLIPBOARD
+                    showTopEmoji && x < btnW * 2f -> STRIP_ACTION_EMOJI
+                    showSettingsKey && x >= w - settingsW -> STRIP_ACTION_SETTINGS
+                    x >= ohLeft && x < w - settingsW -> STRIP_ACTION_ONE_HANDED
+                    multiLang && x >= w - rightReserved && x < ohLeft -> STRIP_ACTION_LANG_PILL
+                    x >= leftReserved && x < w - rightReserved -> {
+                        when {
+                            x >= quickPasteDismissRect.left && x <= quickPasteDismissRect.right -> {
+                                STRIP_ACTION_QUICK_PASTE_DISMISS
+                            }
+                            x >= quickPastePillRect.left && x <= quickPastePillRect.right -> {
+                                STRIP_ACTION_QUICK_PASTE
+                            }
+                            else -> STRIP_ACTION_NONE
+                        }
+                    }
+                    else -> STRIP_ACTION_NONE
+                }
+            } else {
+                // Case 2: Evenly-spaced full-width utility bar
+                val n = populateIdleStripActions(count)
+                val slotW = w / n.toFloat()
+                val idx = (x / slotW).toInt().coerceIn(0, n - 1)
+                pressedStripAction = idleStripActions[idx]
             }
         } else {
             pressedStripAction = STRIP_ACTION_NONE
@@ -2886,6 +3522,14 @@ class KeyboardCanvasView(context: Context) : View(context) {
     }
 
     private fun handleStripUp() {
+        mainHandler.removeCallbacks(stripLongPressRunnable)
+        if (stripLongPressTriggered) {
+            stripLongPressTriggered = false
+            pressedSuggestionIndex = -1
+            pressedStripAction = STRIP_ACTION_NONE
+            return
+        }
+
         val sm = suggestionManager
         if (pressedSuggestionIndex >= 0 && sm != null) {
             val idx = pressedSuggestionIndex
@@ -2904,15 +3548,29 @@ class KeyboardCanvasView(context: Context) : View(context) {
         val action = pressedStripAction
         pressedStripAction = STRIP_ACTION_NONE
         when (action) {
+            STRIP_ACTION_TOGGLE_BAR -> {
+                triggerHaptic()
+                playKeySound(KeyModel.TYPE_NORMAL)
+                stripToolbarForcedOpen = !stripToolbarForcedOpen
+                invalidate()
+            }
             STRIP_ACTION_CLIPBOARD -> {
                 triggerHaptic()
                 playKeySound(KeyModel.TYPE_NORMAL)
+                stripToolbarForcedOpen = false
                 openClipboardOverlay()
             }
             STRIP_ACTION_EMOJI -> {
                 triggerHaptic()
                 playKeySound(KeyModel.TYPE_NORMAL)
+                stripToolbarForcedOpen = false
                 setEmojiMode(true)
+            }
+            STRIP_ACTION_SEARCH_EMOJI -> {
+                triggerHaptic()
+                playKeySound(KeyModel.TYPE_NORMAL)
+                stripToolbarForcedOpen = false
+                enterEmojiSearchMode()
             }
             STRIP_ACTION_ONE_HANDED -> {
                 triggerHaptic()
@@ -2935,7 +3593,32 @@ class KeyboardCanvasView(context: Context) : View(context) {
             STRIP_ACTION_SETTINGS -> {
                 triggerHaptic()
                 playKeySound(KeyModel.TYPE_NORMAL)
+                stripToolbarForcedOpen = false
                 actionListener?.onOpenSettings()
+            }
+            STRIP_ACTION_QUICK_PASTE -> {
+                val clip = activeQuickPasteClip
+                if (clip != null) {
+                    triggerHaptic()
+                    playKeySound(KeyModel.TYPE_NORMAL)
+                    if (clip.isImage && !clip.imageUri.isNullOrEmpty()) {
+                        actionListener?.onImageClipSelected(clip.imageUri, clip.mimeType ?: "image/*")
+                    } else if (!clip.text.isNullOrEmpty()) {
+                        actionListener?.onClipSelected(clip.text)
+                    }
+                    clipboardManager?.dismissSuggestedClip(clip)
+                    activeQuickPasteClip = null
+                    invalidate()
+                }
+            }
+            STRIP_ACTION_QUICK_PASTE_DISMISS -> {
+                val clip = activeQuickPasteClip
+                if (clip != null) {
+                    triggerHaptic()
+                    clipboardManager?.dismissSuggestedClip(clip)
+                    activeQuickPasteClip = null
+                    invalidate()
+                }
             }
         }
     }
@@ -3198,6 +3881,11 @@ class KeyboardCanvasView(context: Context) : View(context) {
         key.isPressed = false
         if (wasPressed) {
             recordKeyReleaseAnim(key)
+            if (activePopupKey === key && keypressAnimationEnabled && animPopupFadeEnabled && keyPopupEnabled && key.type == KeyModel.TYPE_NORMAL) {
+                fadingPopupKey = key
+                popupFadeStartMs = SystemClock.uptimeMillis()
+                postInvalidateOnAnimation()
+            }
         }
     }
 
@@ -3252,6 +3940,8 @@ class KeyboardCanvasView(context: Context) : View(context) {
             pointerLongPressConsumed[i] = false
         }
         activePopupKey = null
+        fadingPopupKey = null
+        popupFadeStartMs = 0L
         popupLongPressTriggered = false
         isEnterPopupActive = false
         enterPopupSlot = -1
@@ -3262,6 +3952,7 @@ class KeyboardCanvasView(context: Context) : View(context) {
         pressedSuggestionIndex = -1
         pressedStripAction = STRIP_ACTION_NONE
         stripPointerId = -1
+        stripLongPressTriggered = false
         oneHandedGutterPointerId = -1
         pressedGutterBtn = 0
         emojiSearchDragging = false
@@ -3307,6 +3998,7 @@ class KeyboardCanvasView(context: Context) : View(context) {
     private fun cancelTimers() {
         mainHandler.removeCallbacks(backspaceRepeatRunnable)
         mainHandler.removeCallbacks(longPressRunnable)
+        mainHandler.removeCallbacks(stripLongPressRunnable)
     }
 
     private fun dispatchKeyAction(key: KeyModel) {
@@ -3343,6 +4035,7 @@ class KeyboardCanvasView(context: Context) : View(context) {
 
         when (key.type) {
             KeyModel.TYPE_NORMAL -> {
+                stripToolbarForcedOpen = false
                 val label = key.label
                 if (label.isNotEmpty()) {
                     actionListener?.onChar(label[0])
@@ -3354,6 +4047,7 @@ class KeyboardCanvasView(context: Context) : View(context) {
             }
 
             KeyModel.TYPE_SPACE -> {
+                stripToolbarForcedOpen = false
                 actionListener?.onSpace()
             }
 
@@ -3362,6 +4056,7 @@ class KeyboardCanvasView(context: Context) : View(context) {
             }
 
             KeyModel.TYPE_ENTER -> {
+                stripToolbarForcedOpen = false
                 actionListener?.onEnter()
             }
 
@@ -3369,9 +4064,11 @@ class KeyboardCanvasView(context: Context) : View(context) {
                 when (layout.currentMode) {
                     KeyboardLayout.Mode.SYMBOLS -> {
                         layout.currentMode = KeyboardLayout.Mode.SYMBOLS_SHIFT
+                        triggerPanelTransition()
                     }
                     KeyboardLayout.Mode.SYMBOLS_SHIFT -> {
                         layout.currentMode = KeyboardLayout.Mode.SYMBOLS
+                        triggerPanelTransition()
                     }
                     else -> {
                         // Handled in handleAlphaShiftUp()
@@ -3383,6 +4080,7 @@ class KeyboardCanvasView(context: Context) : View(context) {
                 resetAllTouches()
                 clearKeyAnimations()
                 layout.currentMode = KeyboardLayout.Mode.SYMBOLS
+                triggerPanelTransition()
                 invalidate()
             }
 
@@ -3390,6 +4088,7 @@ class KeyboardCanvasView(context: Context) : View(context) {
                 resetAllTouches()
                 clearKeyAnimations()
                 layout.currentMode = KeyboardLayout.Mode.ALPHA
+                triggerPanelTransition()
                 invalidate()
             }
 
@@ -3398,6 +4097,7 @@ class KeyboardCanvasView(context: Context) : View(context) {
                 resetAllTouches()
                 clearKeyAnimations()
                 layout.currentMode = KeyboardLayout.Mode.NUMPAD
+                triggerPanelTransition()
                 requestLayout()
                 invalidate()
             }
@@ -3420,14 +4120,16 @@ class KeyboardCanvasView(context: Context) : View(context) {
         exitEmojiSearchMode(notifyInvalidate = false)
         resetAllTouches()
         clearKeyAnimations()
+        stripToolbarForcedOpen = false
         if (isClipboardOpen) {
             isClipboardOpen = false
             clearClipboardThumbnails()
         }
         isEmojiMode = enabled
         if (enabled) {
-            getOrCreateEmojiPanel()
+            getOrCreateEmojiPanel().refreshRecentsSnapshot()
         }
+        triggerPanelTransition()
         requestLayout()
         invalidate()
     }
@@ -3436,12 +4138,14 @@ class KeyboardCanvasView(context: Context) : View(context) {
         exitEmojiSearchMode(notifyInvalidate = false)
         resetAllTouches()
         clearKeyAnimations()
+        stripToolbarForcedOpen = false
         if (isClipboardOpen) {
             isClipboardOpen = false
             clearClipboardThumbnails()
         }
         layout.currentMode = KeyboardLayout.Mode.NUMPAD
         isEmojiMode = false
+        triggerPanelTransition()
         requestLayout()
         invalidate()
     }
@@ -3450,12 +4154,14 @@ class KeyboardCanvasView(context: Context) : View(context) {
         exitEmojiSearchMode(notifyInvalidate = false)
         resetAllTouches()
         clearKeyAnimations()
+        stripToolbarForcedOpen = false
         if (isClipboardOpen) {
             isClipboardOpen = false
             clearClipboardThumbnails()
         }
         layout.currentMode = KeyboardLayout.Mode.ALPHA
         isEmojiMode = false
+        triggerPanelTransition()
         requestLayout()
         invalidate()
     }

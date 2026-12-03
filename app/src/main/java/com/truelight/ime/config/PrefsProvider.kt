@@ -89,6 +89,13 @@ class PrefsProvider : ContentProvider() {
                     putInt(KeyboardPrefs.KEY_LONG_PRESS_ENTER_ACTION, prefs.longPressEnterAction)
                     putBoolean(KeyboardPrefs.KEY_SHOW_EMOJI_KEY, prefs.showEmojiKey)
                     putBoolean(KeyboardPrefs.KEY_KEYPRESS_ANIMATION, prefs.keypressAnimationEnabled)
+                    putInt(KeyboardPrefs.KEY_ANIM_PRESET, prefs.animPreset)
+                    putInt(KeyboardPrefs.KEY_ANIM_DURATION_MS, prefs.animDurationMs)
+                    putInt(KeyboardPrefs.KEY_ANIM_SCALE_DEPTH, prefs.animScaleDepth)
+                    putInt(KeyboardPrefs.KEY_ANIM_BOUNCE, prefs.animBounce)
+                    putBoolean(KeyboardPrefs.KEY_ANIM_RIPPLE, prefs.animRippleEnabled)
+                    putBoolean(KeyboardPrefs.KEY_ANIM_POPUP_FADE, prefs.animPopupFadeEnabled)
+                    putBoolean(KeyboardPrefs.KEY_ANIM_PANEL_TRANSITION, prefs.animPanelTransitionEnabled)
                     putBoolean(KeyboardPrefs.KEY_VI_AUTO_RESTORE, prefs.viAutoRestoreEnabled)
                     putBoolean(KeyboardPrefs.KEY_SMART_PUNCTUATION, prefs.smartPunctuationEnabled)
                     putBoolean(KeyboardPrefs.KEY_SPACE_CURSOR_GLIDE, prefs.spaceCursorGlideEnabled)
@@ -109,6 +116,7 @@ class PrefsProvider : ContentProvider() {
                     putInt(KeyboardPrefs.KEY_HAPTIC_STRENGTH, prefs.hapticStrength)
                     putInt(KeyboardPrefs.KEY_ONE_HANDED_MODE, prefs.oneHandedMode)
                     putInt(KeyboardPrefs.KEY_CLIPBOARD_AUTO_CLEAR_MIN, prefs.clipboardAutoClearMinutes)
+                    putBoolean(KeyboardPrefs.KEY_SCREENSHOT_CLIPBOARD, prefs.screenshotClipboardEnabled)
                     putBoolean(KeyboardPrefs.KEY_AGGRESSIVE_STANDBY_TRIM, prefs.aggressiveStandbyTrimEnabled)
                     putInt(KeyboardPrefs.KEY_DICT_REVISION, prefs.dictRevision)
                     putInt(KeyboardPrefs.KEY_HISTORY_REVISION, prefs.historyRevision)
@@ -144,6 +152,9 @@ class PrefsProvider : ContentProvider() {
                     KeyboardPrefs.KEY_CUSTOM_CSS_ENABLED -> prefs.customCssEnabled = value
                     KeyboardPrefs.KEY_SHOW_EMOJI_KEY -> prefs.showEmojiKey = value
                     KeyboardPrefs.KEY_KEYPRESS_ANIMATION -> prefs.keypressAnimationEnabled = value
+                    KeyboardPrefs.KEY_ANIM_RIPPLE -> prefs.animRippleEnabled = value
+                    KeyboardPrefs.KEY_ANIM_POPUP_FADE -> prefs.animPopupFadeEnabled = value
+                    KeyboardPrefs.KEY_ANIM_PANEL_TRANSITION -> prefs.animPanelTransitionEnabled = value
                     KeyboardPrefs.KEY_VI_AUTO_RESTORE -> prefs.viAutoRestoreEnabled = value
                     KeyboardPrefs.KEY_SMART_PUNCTUATION -> prefs.smartPunctuationEnabled = value
                     KeyboardPrefs.KEY_SPACE_CURSOR_GLIDE -> prefs.spaceCursorGlideEnabled = value
@@ -158,6 +169,7 @@ class PrefsProvider : ContentProvider() {
                     KeyboardPrefs.KEY_DYNAMIC_HITBOX -> prefs.dynamicHitboxEnabled = value
                     KeyboardPrefs.KEY_BACKSPACE_RECOMPOSE -> prefs.backspaceRecomposeEnabled = value
                     KeyboardPrefs.KEY_AGGRESSIVE_STANDBY_TRIM -> prefs.aggressiveStandbyTrimEnabled = value
+                    KeyboardPrefs.KEY_SCREENSHOT_CLIPBOARD -> prefs.screenshotClipboardEnabled = value
                     else -> prefs.prefs.edit().putBoolean(key, value).apply()
                 }
                 ctx.contentResolver.notifyChange(CONTENT_URI, null)
@@ -183,6 +195,10 @@ class PrefsProvider : ContentProvider() {
                     KeyboardPrefs.KEY_SOUND_VOLUME -> prefs.soundVolume = value
                     KeyboardPrefs.KEY_HAPTIC_STRENGTH -> prefs.hapticStrength = value
                     KeyboardPrefs.KEY_ONE_HANDED_MODE -> prefs.oneHandedMode = value
+                    KeyboardPrefs.KEY_ANIM_PRESET -> prefs.animPreset = value
+                    KeyboardPrefs.KEY_ANIM_DURATION_MS -> prefs.animDurationMs = value
+                    KeyboardPrefs.KEY_ANIM_SCALE_DEPTH -> prefs.animScaleDepth = value
+                    KeyboardPrefs.KEY_ANIM_BOUNCE -> prefs.animBounce = value
                     KeyboardPrefs.KEY_CLIPBOARD_AUTO_CLEAR_MIN -> prefs.clipboardAutoClearMinutes = value
                     KeyboardPrefs.KEY_DICT_REVISION -> prefs.dictRevision = value
                     KeyboardPrefs.KEY_HISTORY_REVISION -> prefs.historyRevision = value

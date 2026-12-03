@@ -220,6 +220,62 @@ class RemotePrefsClient(context: Context) {
         get() = getSnapshot()?.getBoolean(KeyboardPrefs.KEY_KEYPRESS_ANIMATION, true) ?: true
         set(value) = putBool(KeyboardPrefs.KEY_KEYPRESS_ANIMATION, value)
 
+    var animPreset: Int
+        get() = (getSnapshot()?.getInt(
+            KeyboardPrefs.KEY_ANIM_PRESET,
+            KeyboardPrefs.ANIM_PRESET_BOUNCY
+        ) ?: KeyboardPrefs.ANIM_PRESET_BOUNCY)
+            .coerceIn(KeyboardPrefs.ANIM_PRESET_CRISP, KeyboardPrefs.ANIM_PRESET_CUSTOM)
+        set(value) = putInt(
+            KeyboardPrefs.KEY_ANIM_PRESET,
+            value.coerceIn(KeyboardPrefs.ANIM_PRESET_CRISP, KeyboardPrefs.ANIM_PRESET_CUSTOM)
+        )
+
+    var animDurationMs: Int
+        get() = (getSnapshot()?.getInt(
+            KeyboardPrefs.KEY_ANIM_DURATION_MS,
+            KeyboardPrefs.DEFAULT_ANIM_DURATION_MS
+        ) ?: KeyboardPrefs.DEFAULT_ANIM_DURATION_MS)
+            .coerceIn(KeyboardPrefs.MIN_ANIM_DURATION_MS, KeyboardPrefs.MAX_ANIM_DURATION_MS)
+        set(value) = putInt(
+            KeyboardPrefs.KEY_ANIM_DURATION_MS,
+            value.coerceIn(KeyboardPrefs.MIN_ANIM_DURATION_MS, KeyboardPrefs.MAX_ANIM_DURATION_MS)
+        )
+
+    var animScaleDepth: Int
+        get() = (getSnapshot()?.getInt(
+            KeyboardPrefs.KEY_ANIM_SCALE_DEPTH,
+            KeyboardPrefs.DEFAULT_ANIM_SCALE_DEPTH
+        ) ?: KeyboardPrefs.DEFAULT_ANIM_SCALE_DEPTH)
+            .coerceIn(0, 100)
+        set(value) = putInt(
+            KeyboardPrefs.KEY_ANIM_SCALE_DEPTH,
+            value.coerceIn(0, 100)
+        )
+
+    var animBounce: Int
+        get() = (getSnapshot()?.getInt(
+            KeyboardPrefs.KEY_ANIM_BOUNCE,
+            KeyboardPrefs.DEFAULT_ANIM_BOUNCE
+        ) ?: KeyboardPrefs.DEFAULT_ANIM_BOUNCE)
+            .coerceIn(0, 100)
+        set(value) = putInt(
+            KeyboardPrefs.KEY_ANIM_BOUNCE,
+            value.coerceIn(0, 100)
+        )
+
+    var animRippleEnabled: Boolean
+        get() = getSnapshot()?.getBoolean(KeyboardPrefs.KEY_ANIM_RIPPLE, false) ?: false
+        set(value) = putBool(KeyboardPrefs.KEY_ANIM_RIPPLE, value)
+
+    var animPopupFadeEnabled: Boolean
+        get() = getSnapshot()?.getBoolean(KeyboardPrefs.KEY_ANIM_POPUP_FADE, true) ?: true
+        set(value) = putBool(KeyboardPrefs.KEY_ANIM_POPUP_FADE, value)
+
+    var animPanelTransitionEnabled: Boolean
+        get() = getSnapshot()?.getBoolean(KeyboardPrefs.KEY_ANIM_PANEL_TRANSITION, true) ?: true
+        set(value) = putBool(KeyboardPrefs.KEY_ANIM_PANEL_TRANSITION, value)
+
     var viAutoRestoreEnabled: Boolean
         get() = getSnapshot()?.getBoolean(KeyboardPrefs.KEY_VI_AUTO_RESTORE, true) ?: true
         set(value) = putBool(KeyboardPrefs.KEY_VI_AUTO_RESTORE, value)
@@ -354,6 +410,10 @@ class RemotePrefsClient(context: Context) {
     var aggressiveStandbyTrimEnabled: Boolean
         get() = getSnapshot()?.getBoolean(KeyboardPrefs.KEY_AGGRESSIVE_STANDBY_TRIM, true) ?: true
         set(value) = putBool(KeyboardPrefs.KEY_AGGRESSIVE_STANDBY_TRIM, value)
+
+    var screenshotClipboardEnabled: Boolean
+        get() = getSnapshot()?.getBoolean(KeyboardPrefs.KEY_SCREENSHOT_CLIPBOARD, false) ?: false
+        set(value) = putBool(KeyboardPrefs.KEY_SCREENSHOT_CLIPBOARD, value)
 
     private fun sanitizeClipboardAutoClearMinutes(minutes: Int): Int = when (minutes) {
         KeyboardPrefs.CLIP_AUTO_CLEAR_15M,

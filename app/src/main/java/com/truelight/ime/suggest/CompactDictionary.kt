@@ -196,6 +196,59 @@ class CompactDictionary {
         }
     }
 
+    /**
+     * Removes a word from user-learned words (persisting asynchronously if present)
+     * and removes it from the in-memory index for the current session.
+     * Returns true if removed from either userWords or the in-memory index.
+     */
+    fun forgetUserWord(context: Context?, dictKey: String, word: String): Boolean {
+        val trimmed = word.trim()
+        if (trimmed.isEmpty()) return false
+        val lower = trimmed.lowercase(Locale.ROOT)
+
+        var removedFromUser = false
+        synchronized(userWordsLock) {
+            if (userWords.remove(trimmed) != null) {
+                removedFromUser = true
+            }
+            if (lower != trimmed && userWords.remove(lower) != null) {
+                removedFromUser = true
+            }
+            if (!removedFromUser) {
+                val iter = userWords.entries.iterator()
+                while (iter.hasNext()) {
+                    if (iter.next().key.equals(lower, ignoreCase = true)) {
+                        iter.remove()
+                        removedFromUser = true
+                    }
+                }
+            }
+        }
+
+        var removedFromIndex = exactWordSet.remove(lower)
+        if (loadedDictKey == dictKey) {
+            val folded = foldAccents(lower)
+            val idx = findExactIndex(lower, folded)
+            if (idx >= 0) {
+                val removedEntry = entriesByFolded.removeAt(idx)
+                if (folded.length in 1..MAX_BUCKET_LEN) {
+                    byLength[folded.length].remove(removedEntry)
+                }
+                removedFromIndex = true
+            }
+        }
+
+        if (removedFromUser && context != null) {
+            pendingPersistContext = context.applicationContext
+            pendingPersistDictKey = dictKey
+            if (persistQueued.compareAndSet(false, true)) {
+                ioExecutor.execute { flushUserDictAsync() }
+            }
+        }
+
+        return removedFromUser || removedFromIndex
+    }
+
     private fun flushUserDictAsync() {
         while (true) {
             persistQueued.set(false)

@@ -55,7 +55,7 @@ Measured using `adb shell dumpsys meminfo com.truelight.ime` with the signed **R
   - Swipe left on **Backspace** to delete whole words, or hold **Backspace** past 1 second for automatic **progressive word deletion**.
   - Long-press **Enter** for a quick floating picker (**Emoji** or **Newline**), or hold **Shift + Enter** for a direct newline.
 - **One-Handed Mode (Left / Right):** Shrinks the keyboard to ~82% width with pure-vector side-gutter controls to flip sides or expand back to full width.
-- **Smart Typing:** **Backspace re-compose** (press Backspace right after Space to re-open the previous word and edit accents or letters), auto-capitalization, double-space period (`. `), smart punctuation, selection-safe & emoji-grapheme-safe Backspace, subtle 95ms zero-allocation tap animation, and wide editor compatibility (Chrome/WebView, Flutter, Unity, chat apps).
+- **Smart Typing:** **Backspace re-compose** (press Backspace right after Space to re-open the previous word and edit accents or letters), auto-capitalization, double-space period (`. `), smart punctuation, selection-safe & emoji-grapheme-safe Backspace, center-first zero-scroll suggestion bar (with 1-tap mid-word toolbar toggle and long-press to forget learned words), configurable zero-allocation keypress & UI animation engine (**Crisp** / **Bouncy** / **Ripple** + custom sliders), and wide editor compatibility (Chrome/WebView, Flutter, Unity, chat apps).
 
 ### Multi-Language Support & Downloadable Language Packs (100% Offline Typing)
 Defaults to **English (US)** with 8 built-in languages plus an on-demand **Language Packs Store** (`Settings → Typing → Language Packs`) offering **10 downloadable `.tlpack` starter packs** (with SHA-256 verification and offline `.tlpack` import via Android Storage Access Framework — **0 KB** extra APK or RAM overhead when unused):
@@ -79,8 +79,9 @@ Defaults to **English (US)** with 8 built-in languages plus an on-demand **Langu
 
 ### Privacy-First RAM Clipboard
 - Keeps up to 10 recent clips strictly in **RAM** (never written to disk) and automatically skips password/sensitive clips on Android 13+.
+- **Quick-Paste Pill:** Newly copied text, images, or screenshots surface as a 1-tap Material 3 pill (with live rounded micro-thumbnails for images/screenshots and an inline dismiss button) directly in the idle top utility bar.
 - **Pin favorite clips** to keep them at the top across clears, delete individual items, and optionally **auto-clear unpinned clips** after 15, 30, or 60 minutes.
-- **Image Clipboard** (Android 7.1+): Paste copied images directly into supported chat apps via `InputConnection.commitContent()` with lazy `RGB_565` micro-thumbnails that recycle immediately when closed.
+- **Image & Screenshot Clipboard** (Android 7.1+): Paste copied images directly into supported chat apps via `InputConnection.commitContent()` with lazy `RGB_565` micro-thumbnails that recycle immediately when closed, plus an opt-in **Save recent screenshots** toggle inside Clipboard settings.
 
 ### Emoji, Kaomoji & Math Panel
 - 12 lazy-loaded categories: **Recents**, 9 standard Unicode Emoji tabs, **Kaomoji** (54 expressions), and **Math & Tech Symbols** (96 symbols).
@@ -89,7 +90,7 @@ Defaults to **English (US)** with 8 built-in languages plus an on-demand **Langu
 
 ### 100% Granular Customization & Themes
 - Toggle key preview popup, top utility bar, number row, sub-labels, comma/period keys, settings gear, Emoji button placement (`Top Bar` / `Bottom` / `Hidden`), keypress animation, **synthesized keypress audio profiles** (`Soft` / `Thock` / `Pop` with independent `10–100%` volume that works even when system Touch Sounds are disabled, `0 KB` standby RAM), haptic strength (`Light` / `Medium` / `Strong`), long-press delay (`200–600ms`), dynamic key hitboxes, backspace re-compose, and every gesture individually.
-- **Themes:** Material You Dynamic Color (Android 12+), Dark, AMOLED Black, Light, plus a **Custom CSS-like Theme Editor** with 1-tap presets parsed into native `Canvas` paints (no WebView).
+- **Themes & CSS Studio:** Material You Dynamic Color (Android 12+), Dark, AMOLED Black, Light, plus a full-screen **Theme & CSS Studio** with a tappable live keyboard preview, 8 designer presets (**Tokyo Night**, **Catppuccin Mocha**, **Sunset Glass**, **Matcha Cream**, etc.), Visual Builder with an inline HSV + Alpha + Hex color picker, and **24 CSS properties** (`linear-gradient`, `rgba`, `key-opacity`, `space-bg`, `popup-bg`, typography) parsed into native `Canvas` paints (no WebView).
 - **Live RAM Pill & In-App Changelog:** Monitor real-time `Active` / `Standby` IME memory and read release notes directly inside Settings.
 
 ---

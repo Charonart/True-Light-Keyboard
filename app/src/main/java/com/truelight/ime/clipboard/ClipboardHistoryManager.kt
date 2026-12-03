@@ -1,10 +1,14 @@
 package com.truelight.ime.clipboard
 
+import android.Manifest
 import android.content.ClipDescription
 import android.content.ClipboardManager
+import android.content.ContentUris
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.provider.MediaStore
 import java.util.Locale
 
 typealias ClipItem = ClipboardHistoryManager.ClipItem
@@ -32,7 +36,8 @@ class ClipboardHistoryManager private constructor(
         val imageUri: String? = null,
         val mimeType: String? = null,
         val isPinned: Boolean = false,
-        val timestampMs: Long = System.currentTimeMillis()
+        val timestampMs: Long = System.currentTimeMillis(),
+        val isScreenshot: Boolean = false
     ) {
         val isImage: Boolean get() = imageUri != null
     }
@@ -42,12 +47,19 @@ class ClipboardHistoryManager private constructor(
         private const val MAX_IMAGE_CLIPS = 5
         private const val MAX_CLIP_LENGTH = 4096
         private const val EXTRA_IS_SENSITIVE_COMPAT = "android.content.extra.IS_SENSITIVE"
+        private const val SCREENSHOT_LOOKBACK_SEC = 180L
+        private const val SUGGESTION_MAX_AGE_MS = 120_000L
+        private const val MAX_SCREENSHOT_SCAN_ROWS = 3
     }
 
     private val items = ArrayList<ClipItem>(MAX_CLIPS)
     private var autoClearMinutes: Int = 0
     private var isEnabled = false
     private var isRegistered = false
+    private var screenshotDetectionEnabled = false
+    private var dismissedSuggestionKey: String? = null
+    private var dismissedSuggestionTs: Long = 0L
+    private var lastScannedMediaId: Long = -1L
 
     private val listener = ClipboardManager.OnPrimaryClipChangedListener {
         captureCurrentClip()
@@ -77,7 +89,152 @@ class ClipboardHistoryManager private constructor(
                 isRegistered = false
             }
             items.clear()
+            dismissedSuggestionKey = null
+            dismissedSuggestionTs = 0L
+            lastScannedMediaId = -1L
         }
+    }
+
+    @Synchronized
+    fun setScreenshotDetectionEnabled(enabled: Boolean) {
+        screenshotDetectionEnabled = enabled
+        if (!enabled) {
+            lastScannedMediaId = -1L
+        }
+    }
+
+    @Synchronized
+    @Suppress("DEPRECATION")
+    fun scanRecentScreenshots() {
+        if (!isEnabled || !screenshotDetectionEnabled) return
+        val ctx = appContext ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val permission = if (Build.VERSION.SDK_INT >= 33) {
+                Manifest.permission.READ_MEDIA_IMAGES
+            } else {
+                Manifest.permission.READ_EXTERNAL_STORAGE
+            }
+            if (ctx.checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
+                return
+            }
+        }
+
+        try {
+            val cutoffSec = (System.currentTimeMillis() / 1000L) - SCREENSHOT_LOOKBACK_SEC
+            val projection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                arrayOf(
+                    MediaStore.Images.Media._ID,
+                    MediaStore.Images.Media.MIME_TYPE,
+                    MediaStore.Images.Media.DATE_ADDED,
+                    MediaStore.Images.Media.RELATIVE_PATH
+                )
+            } else {
+                arrayOf(
+                    MediaStore.Images.Media._ID,
+                    MediaStore.Images.Media.MIME_TYPE,
+                    MediaStore.Images.Media.DATE_ADDED,
+                    MediaStore.Images.Media.DATA
+                )
+            }
+            val selection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                "${MediaStore.Images.Media.DATE_ADDED} >= ? AND LOWER(${MediaStore.Images.Media.RELATIVE_PATH}) LIKE ?"
+            } else {
+                "${MediaStore.Images.Media.DATE_ADDED} >= ? AND LOWER(${MediaStore.Images.Media.DATA}) LIKE ?"
+            }
+            val selectionArgs = arrayOf(cutoffSec.toString(), "%screenshot%")
+            val sortOrder = "${MediaStore.Images.Media.DATE_ADDED} DESC"
+
+            val pendingUris = ArrayList<String>(MAX_SCREENSHOT_SCAN_ROWS)
+            val pendingMimes = ArrayList<String>(MAX_SCREENSHOT_SCAN_ROWS)
+            val pendingTimestamps = LongArray(MAX_SCREENSHOT_SCAN_ROWS)
+            var pendingCount = 0
+            var newestMediaId = lastScannedMediaId
+
+            ctx.contentResolver.query(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                projection,
+                selection,
+                selectionArgs,
+                sortOrder
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndex(MediaStore.Images.Media._ID)
+                val mimeCol = cursor.getColumnIndex(MediaStore.Images.Media.MIME_TYPE)
+                val dateCol = cursor.getColumnIndex(MediaStore.Images.Media.DATE_ADDED)
+                if (idCol < 0 || dateCol < 0) return
+
+                var rowsRead = 0
+                while (cursor.moveToNext() && rowsRead < MAX_SCREENSHOT_SCAN_ROWS) {
+                    rowsRead++
+                    val id = cursor.getLong(idCol)
+                    if (id > newestMediaId) {
+                        newestMediaId = id
+                    }
+                    if (id <= lastScannedMediaId) continue
+
+                    val uriStr = ContentUris.withAppendedId(
+                        MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                        id
+                    ).toString()
+
+                    var exists = false
+                    for (i in 0 until items.size) {
+                        if (items[i].imageUri == uriStr) {
+                            exists = true
+                            break
+                        }
+                    }
+                    if (exists) continue
+
+                    val mime = if (mimeCol >= 0) cursor.getString(mimeCol) else null
+                    val dateAddedSec = cursor.getLong(dateCol)
+                    val tsMs = if (dateAddedSec > 0L) dateAddedSec * 1000L else System.currentTimeMillis()
+                    pendingUris.add(uriStr)
+                    pendingMimes.add(mime ?: "image/png")
+                    pendingTimestamps[pendingCount] = tsMs
+                    pendingCount++
+                }
+            }
+
+            if (newestMediaId > lastScannedMediaId) {
+                lastScannedMediaId = newestMediaId
+            }
+            for (i in pendingCount - 1 downTo 0) {
+                addImageClip(
+                    uriString = pendingUris[i],
+                    mimeType = pendingMimes[i],
+                    timestampMs = pendingTimestamps[i],
+                    isScreenshot = true
+                )
+            }
+        } catch (_: Exception) {
+            // Silently ignore MediaStore query errors or revoked permissions
+        }
+    }
+
+    @Synchronized
+    fun getLatestSuggestibleClip(nowMs: Long = System.currentTimeMillis()): ClipItem? {
+        pruneExpired(nowMs)
+        if (!isEnabled || items.isEmpty()) return null
+        var newest: ClipItem? = null
+        for (i in 0 until items.size) {
+            val candidate = items[i]
+            if (newest == null || candidate.timestampMs > newest.timestampMs) {
+                newest = candidate
+            }
+        }
+        val best = newest ?: return null
+        if (nowMs - best.timestampMs > SUGGESTION_MAX_AGE_MS) return null
+        val key = best.imageUri ?: best.text ?: return null
+        if (key == dismissedSuggestionKey && best.timestampMs == dismissedSuggestionTs) {
+            return null
+        }
+        return best
+    }
+
+    @Synchronized
+    fun dismissSuggestedClip(item: ClipItem) {
+        dismissedSuggestionKey = item.imageUri ?: item.text
+        dismissedSuggestionTs = item.timestampMs
     }
 
     @Synchronized
@@ -163,7 +320,8 @@ class ClipboardHistoryManager private constructor(
     internal fun addImageClip(
         uriString: String,
         mimeType: String,
-        timestampMs: Long = System.currentTimeMillis()
+        timestampMs: Long = System.currentTimeMillis(),
+        isScreenshot: Boolean = false
     ) {
         if (uriString.isBlank() || !mimeType.startsWith("image/", ignoreCase = true)) return
         pruneExpired(timestampMs)
@@ -172,7 +330,11 @@ class ClipboardHistoryManager private constructor(
             val existing = items[i]
             if (existing.imageUri == uriString) {
                 if (existing.isPinned) {
-                    items[i] = existing.copy(mimeType = normalizedMime, timestampMs = timestampMs)
+                    items[i] = existing.copy(
+                        mimeType = normalizedMime,
+                        timestampMs = timestampMs,
+                        isScreenshot = existing.isScreenshot || isScreenshot
+                    )
                     return
                 }
                 items.removeAt(i)
@@ -186,7 +348,8 @@ class ClipboardHistoryManager private constructor(
                 imageUri = uriString,
                 mimeType = normalizedMime,
                 isPinned = false,
-                timestampMs = timestampMs
+                timestampMs = timestampMs,
+                isScreenshot = isScreenshot
             )
         )
 

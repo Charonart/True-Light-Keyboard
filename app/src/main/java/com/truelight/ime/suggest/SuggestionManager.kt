@@ -214,6 +214,32 @@ class SuggestionManager(private val context: Context?) {
         primaryDict.learnWord(context, activeDictKey, word)
     }
 
+    fun forgetLearnedWord(word: String): Boolean {
+        val trimmed = word.trim()
+        if (trimmed.isEmpty()) return false
+        val removed = primaryDict.forgetUserWord(context, activeDictKey, trimmed)
+        if (!removed) return false
+
+        var writeIdx = 0
+        var newAutoCorrectIdx = -1
+        for (i in 0 until activeSlotCount) {
+            val slotWord = slots[i]
+            if (!slotWord.equals(trimmed, ignoreCase = true)) {
+                if (i == autoCorrectSlotIndex) {
+                    newAutoCorrectIdx = writeIdx
+                }
+                slots[writeIdx] = slotWord
+                writeIdx++
+            }
+        }
+        for (i in writeIdx until slots.size) {
+            slots[i] = ""
+        }
+        activeSlotCount = writeIdx
+        autoCorrectSlotIndex = newAutoCorrectIdx
+        return true
+    }
+
     fun clearAllUserDictionaries() {
         if (context == null) return
         context.filesDir.listFiles()?.forEach { f ->

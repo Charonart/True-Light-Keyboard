@@ -30,8 +30,39 @@ object ChangelogData {
 
     val RELEASES: List<ReleaseNote> = listOf(
         ReleaseNote(
-            version = "1.6.0",
+            version = "1.7.0",
             tag = "Latest",
+            date = "Dec 2026",
+            headline = "Theme & CSS Studio, Quick-Paste Micro-Thumbnails & Custom Animation Engine",
+            changes = listOf(
+                ChangeItem(
+                    ChangeType.NEW,
+                    "Theme & CSS Studio — Full-screen Material 3 theme builder with a tappable 60fps live keyboard preview, 8 designer presets (Tokyo Night, Catppuccin Mocha, Sunset Glass, Matcha Cream, and more), 2-way synced Visual Builder + HSV/Alpha/Hex color picker, and 24 CSS properties including linear-gradient, rgba, key-opacity, space-bg, popup styling, and typography."
+                ),
+                ChangeItem(
+                    ChangeType.NEW,
+                    "Quick-Paste Pill with Micro-Thumbnails — Recently copied text, images, or screenshots appear as a 1-tap Material 3 pill (with live rounded image previews and inline dismiss) directly in the idle top bar."
+                ),
+                ChangeItem(
+                    ChangeType.NEW,
+                    "3-Preset + Custom Animation Engine — Choose Crisp, Bouncy, or Ripple presets or fine-tune duration (50–220ms), press depth, spring bounce, keycap ripple glow, popup fade, and bar/panel transitions (100% zero-allocation inside onDraw)."
+                ),
+                ChangeItem(
+                    ChangeType.NEW,
+                    "Save Recent Screenshots to Clipboard — Opt-in toggle inside Clipboard settings automatically detects new screenshots (with explicit runtime media permission) and surfaces them in Clipboard history and Quick-Paste."
+                ),
+                ChangeItem(
+                    ChangeType.IMPROVED,
+                    "Center-First Zero-Scroll Suggestion Bar & Evenly-Spaced Utility Bar — Primary suggestions center in a crisp tonal pill with 1-tap mid-word toolbar toggle (>), long-press to forget learned words, and balanced full-width idle tools including 1-tap Emoji Search."
+                ),
+                ChangeItem(
+                    ChangeType.FIXED,
+                    "Emoji Recents Snapshot — Opening the Emoji panel now refreshes the Recents tab immediately so newly used emojis appear right away."
+                )
+            )
+        ),
+        ReleaseNote(
+            version = "1.6.0",
             date = "Nov 2026",
             headline = "Synthesized Keypress Audio Profiles, Backspace Re-compose & Dynamic Touch Precision",
             changes = listOf(

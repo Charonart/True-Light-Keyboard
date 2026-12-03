@@ -75,6 +75,7 @@ class TrueLightIME : InputMethodService(),
         clipboardManager = ClipboardHistoryManager(this)
         clipboardManager.setEnabled(prefs.clipboardEnabled)
         clipboardManager.setAutoClearMinutes(prefs.clipboardAutoClearMinutes)
+        clipboardManager.setScreenshotDetectionEnabled(prefs.screenshotClipboardEnabled)
         prefs.prefs.registerOnSharedPreferenceChangeListener(this)
         LanguageRegistry.reloadInstalledPacks(this)
         loadLanguageAndSuggestions()
@@ -120,6 +121,10 @@ class TrueLightIME : InputMethodService(),
         broker.updateTarget(currentInputConnection, info)
         suggestionManager.updateEditorPrivacy(info)
         clipboardManager.setAutoClearMinutes(prefs.clipboardAutoClearMinutes)
+        clipboardManager.setScreenshotDetectionEnabled(prefs.screenshotClipboardEnabled)
+        if (prefs.clipboardEnabled && prefs.screenshotClipboardEnabled) {
+            clipboardManager.scanRecentScreenshots()
+        }
         loadLanguageAndSuggestions()
 
         val view = keyboardView ?: return
@@ -225,7 +230,21 @@ class TrueLightIME : InputMethodService(),
                 clipboardManager.setAutoClearMinutes(prefs.clipboardAutoClearMinutes)
                 keyboardView?.invalidate()
             }
-            KeyboardPrefs.KEY_ONE_HANDED_MODE -> {
+            KeyboardPrefs.KEY_SCREENSHOT_CLIPBOARD -> {
+                clipboardManager.setScreenshotDetectionEnabled(prefs.screenshotClipboardEnabled)
+                if (prefs.screenshotClipboardEnabled) {
+                    clipboardManager.scanRecentScreenshots()
+                }
+                keyboardView?.invalidate()
+            }
+            KeyboardPrefs.KEY_ONE_HANDED_MODE,
+            KeyboardPrefs.KEY_ANIM_PRESET,
+            KeyboardPrefs.KEY_ANIM_DURATION_MS,
+            KeyboardPrefs.KEY_ANIM_SCALE_DEPTH,
+            KeyboardPrefs.KEY_ANIM_BOUNCE,
+            KeyboardPrefs.KEY_ANIM_RIPPLE,
+            KeyboardPrefs.KEY_ANIM_POPUP_FADE,
+            KeyboardPrefs.KEY_ANIM_PANEL_TRANSITION -> {
                 applySettingsToView()
             }
             KeyboardPrefs.KEY_AGGRESSIVE_STANDBY_TRIM -> {
@@ -341,7 +360,14 @@ class TrueLightIME : InputMethodService(),
             oneHandedMode = prefs.oneHandedMode,
             soundProfile = prefs.soundProfile,
             soundVolume = prefs.soundVolume,
-            dynamicHitboxEnabled = prefs.dynamicHitboxEnabled
+            dynamicHitboxEnabled = prefs.dynamicHitboxEnabled,
+            animPreset = prefs.animPreset,
+            animDurationMs = prefs.animDurationMs,
+            animScaleDepth = prefs.animScaleDepth,
+            animBounce = prefs.animBounce,
+            animRippleEnabled = prefs.animRippleEnabled,
+            animPopupFadeEnabled = prefs.animPopupFadeEnabled,
+            animPanelTransitionEnabled = prefs.animPanelTransitionEnabled
         )
         view.applyConfig(this, config)
         syncNextLetterMask()

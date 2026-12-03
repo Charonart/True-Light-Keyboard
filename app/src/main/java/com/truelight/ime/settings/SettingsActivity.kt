@@ -1,10 +1,10 @@
 package com.truelight.ime.settings
 
+import android.Manifest
 import android.annotation.SuppressLint
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.database.ContentObserver
@@ -24,9 +24,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsetsController
 import android.view.inputmethod.InputMethodManager
-import android.widget.EditText
 import android.widget.FrameLayout
-import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -45,7 +43,6 @@ import com.google.android.material.slider.Slider
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import com.truelight.ime.R
-import com.truelight.ime.config.CssThemeParser
 import com.truelight.ime.config.KeyboardPrefs
 import com.truelight.ime.config.PrefsProvider
 import com.truelight.ime.config.RemotePrefsClient
@@ -72,67 +69,11 @@ class SettingsActivity : AppCompatActivity() {
     companion object {
         private const val REQ_IMPORT_DICT = 1001
         private const val REQ_IMPORT_PACK = 1002
+        private const val REQ_PERM_SCREENSHOTS = 1003
         private const val RAM_REFRESH_INTERVAL_MS = 2500L
         private const val RAM_DEBOUNCE_MS = 250L
         private const val RAM_LIGHT_THRESHOLD_MB = 30f
         private const val RAM_NORMAL_THRESHOLD_MB = 60f
-
-        private const val CSS_PRESET_PAPER_LIGHT = """keyboard {
-  bg: #E9EDF2;
-  strip-bg: #F5F7FA;
-  key-bg: #FFFFFF;
-  key-special-bg: #D7DEE8;
-  key-pressed-bg: #C5D1E3;
-  key-border: #CBD3DE;
-  key-border-width: 1dp;
-  key-radius: 6dp;
-  key-gap-h: 3dp;
-  key-gap-v: 4dp;
-  key-shadow: 1.5dp;
-  text-color: #14171C;
-  subtext-color: #5C6573;
-  accent: #1A66E8;
-  text-on-accent: #FFFFFF;
-  font-size: 20sp;
-}"""
-
-        private const val CSS_PRESET_AMOLED_PURE = """keyboard {
-  bg: #000000;
-  strip-bg: #000000;
-  key-bg: #121316;
-  key-special-bg: #1B1D22;
-  key-pressed-bg: #2E323B;
-  key-border: #262A33;
-  key-border-width: 1dp;
-  key-radius: 6dp;
-  key-gap-h: 3dp;
-  key-gap-v: 4dp;
-  key-shadow: 0dp;
-  text-color: #F5F6F8;
-  subtext-color: #828794;
-  accent: #4F8CFF;
-  text-on-accent: #FFFFFF;
-  font-size: 20sp;
-}"""
-
-        private const val CSS_PRESET_NORD_SLATE = """keyboard {
-  bg: #2E3440;
-  strip-bg: #242933;
-  key-bg: #3B4252;
-  key-special-bg: #434C5E;
-  key-pressed-bg: #4C566A;
-  key-border: #4C566A;
-  key-border-width: 1dp;
-  key-radius: 6dp;
-  key-gap-h: 3dp;
-  key-gap-v: 4dp;
-  key-shadow: 1.5dp;
-  text-color: #ECEFF4;
-  subtext-color: #D8DEE9;
-  accent: #88C0D0;
-  text-on-accent: #2E3440;
-  font-size: 20sp;
-}"""
     }
 
     private lateinit var remotePrefs: RemotePrefsClient
@@ -193,6 +134,7 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var switchClipboard: MaterialSwitch
     private lateinit var clipAutoClearContainer: LinearLayout
     private lateinit var clipAutoClearSegments: Array<TextView>
+    private lateinit var switchScreenshotClipboard: MaterialSwitch
     private lateinit var enterLongPressSegments: Array<TextView>
     private lateinit var longPressDelayChip: TextView
     private lateinit var longPressDelaySlider: Slider
@@ -211,6 +153,21 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var oneHandedSegments: Array<TextView>
     private lateinit var switchKeyPopup: MaterialSwitch
     private lateinit var switchKeypressAnim: MaterialSwitch
+    private lateinit var animOptionsContainer: LinearLayout
+    private lateinit var animPresetSegments: Array<TextView>
+    private lateinit var animCustomChip: TextView
+    private lateinit var animCustomizeToggleView: TextView
+    private lateinit var animCustomContainer: LinearLayout
+    private var isAnimCustomExpanded = false
+    private lateinit var animDurationChip: TextView
+    private lateinit var animDurationSlider: Slider
+    private lateinit var animDepthChip: TextView
+    private lateinit var animDepthSlider: Slider
+    private lateinit var animBounceChip: TextView
+    private lateinit var animBounceSlider: Slider
+    private lateinit var switchAnimRipple: MaterialSwitch
+    private lateinit var switchAnimPopupFade: MaterialSwitch
+    private lateinit var switchAnimPanelTransition: MaterialSwitch
     private lateinit var switchTopUtilityBar: MaterialSwitch
     private lateinit var switchNumberRow: MaterialSwitch
     private lateinit var individualKeysSummaryChip: TextView
@@ -316,15 +273,56 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_PERM_SCREENSHOTS) {
+            val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+            remotePrefs.screenshotClipboardEnabled = granted
+            isSyncingUi = true
+            try {
+                switchScreenshotClipboard.isChecked = granted
+            } finally {
+                isSyncingUi = false
+            }
+            val msg = if (granted) {
+                "Screenshot clipboard enabled"
+            } else {
+                "Permission required to detect screenshots"
+            }
+            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun requiredScreenshotPermission(): String? {
+        return when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> Manifest.permission.READ_MEDIA_IMAGES
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.M -> Manifest.permission.READ_EXTERNAL_STORAGE
+            else -> null
+        }
+    }
+
+    private fun hasScreenshotPermission(): Boolean {
+        val perm = requiredScreenshotPermission() ?: return true
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            checkSelfPermission(perm) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+    }
+
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     private fun getAppVersionName(): String {
         return try {
             @Suppress("DEPRECATION")
             val info = packageManager.getPackageInfo(packageName, 0)
-            info.versionName ?: "1.6.0"
+            info.versionName ?: "1.7.0"
         } catch (_: Exception) {
-            "1.6.0"
+            "1.7.0"
         }
     }
 
@@ -729,11 +727,10 @@ class SettingsActivity : AppCompatActivity() {
         selectedIndex: Int,
         enabled: Boolean = true
     ) {
-        val clamped = selectedIndex.coerceIn(0, segments.lastIndex)
         for (i in segments.indices) {
             val tv = segments[i]
             tv.isEnabled = enabled
-            val selected = (i == clamped)
+            val selected = (selectedIndex in segments.indices && i == selectedIndex)
             if (selected) {
                 tv.background = pillBg(colPrimaryContainer, 10)
                 tv.setTextColor(colOnPrimaryContainer)
@@ -1204,6 +1201,36 @@ class SettingsActivity : AppCompatActivity() {
         }
         clipAutoClearSegments = clipClearSegs
         clipAutoClearContainer.addView(clipClearSegView)
+
+        clipAutoClearContainer.addView(createDivider())
+
+        val screenshotClipRow = createSwitchRow(
+            title = "Save recent screenshots",
+            subtitle = "Auto-add recent screenshots to clipboard",
+            checked = remotePrefs.screenshotClipboardEnabled
+        ) { isChecked ->
+            if (isChecked) {
+                if (hasScreenshotPermission()) {
+                    remotePrefs.screenshotClipboardEnabled = true
+                } else {
+                    isSyncingUi = true
+                    try {
+                        switchScreenshotClipboard.isChecked = false
+                    } finally {
+                        isSyncingUi = false
+                    }
+                    val perm = requiredScreenshotPermission()
+                    if (perm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        requestPermissions(arrayOf(perm), REQ_PERM_SCREENSHOTS)
+                    }
+                }
+            } else {
+                remotePrefs.screenshotClipboardEnabled = false
+            }
+        }
+        switchScreenshotClipboard = screenshotClipRow.second
+        clipAutoClearContainer.addView(screenshotClipRow.first)
+
         body.addView(clipAutoClearContainer)
 
         return card
@@ -1422,11 +1449,14 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun buildCustomCssCard(): View {
-        val (card, body) = createCard(title = "Custom CSS")
+        val (card, body) = createCard(
+            title = "Theme & CSS Studio",
+            subtitle = "Live preview, visual builder & 24 CSS properties"
+        )
 
         val cssToggleRow = createSwitchRow(
             title = "Enable custom CSS",
-            subtitle = "Override theme colors & key style",
+            subtitle = "Override theme colors, gradients & key style",
             checked = remotePrefs.customCssEnabled
         ) { isChecked ->
             remotePrefs.customCssEnabled = isChecked
@@ -1445,8 +1475,10 @@ class SettingsActivity : AppCompatActivity() {
                 topMargin = dp(12)
             }
         }
-        val btnEdit = createTonalButton("Edit CSS") {
-            showCssEditorDialog()
+        val btnEdit = createTonalButton("Open Theme & CSS Studio") {
+            CssThemeStudioDialog.show(this, remotePrefs) {
+                syncUiFromPrefs()
+            }
         }.apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginEnd = dp(10)
@@ -1529,12 +1561,250 @@ class SettingsActivity : AppCompatActivity() {
         body.addView(createDivider())
 
         val animRow = createSwitchRow(
-            title = "Keypress animation",
-            subtitle = "Subtle 95 ms tap bounce",
+            title = "Keypress & UI animation",
+            subtitle = "Key motion, ripple & panel transitions",
             checked = remotePrefs.keypressAnimationEnabled
-        ) { remotePrefs.keypressAnimationEnabled = it }
+        ) { isChecked ->
+            remotePrefs.keypressAnimationEnabled = isChecked
+            animOptionsContainer.visibility = if (isChecked) View.VISIBLE else View.GONE
+        }
         switchKeypressAnim = animRow.second
         body.addView(animRow.first)
+
+        // Sleek indented M3 sub-panel for Animation Engine presets & fine-tuning (visible only when ON)
+        animOptionsContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = pillBg(colSurfaceContainer, 14)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            visibility = if (remotePrefs.keypressAnimationEnabled) View.VISIBLE else View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(10)
+            }
+        }
+
+        val animPresetHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(2), 0, 0, dp(7))
+        }
+        animPresetHeader.addView(TextView(this).apply {
+            text = "Animation preset"
+            textSize = 13f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextColor(colOnSurfaceVariant)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        animCustomChip = createChip("Custom", colSecondaryContainer, colOnSecondaryContainer).apply {
+            visibility = if (remotePrefs.animPreset == KeyboardPrefs.ANIM_PRESET_CUSTOM) View.VISIBLE else View.GONE
+        }
+        animPresetHeader.addView(animCustomChip)
+        animOptionsContainer.addView(animPresetHeader)
+
+        val animPresets = intArrayOf(
+            KeyboardPrefs.ANIM_PRESET_CRISP,
+            KeyboardPrefs.ANIM_PRESET_BOUNCY,
+            KeyboardPrefs.ANIM_PRESET_RIPPLE
+        )
+        val (animSegView, animSegs) = createSegmentedControl(
+            arrayOf("Crisp", "Bouncy", "Ripple")
+        ) { idx ->
+            applyAnimPresetFromUi(animPresets[idx])
+        }
+        animPresetSegments = animSegs
+        updateAnimPresetUi(remotePrefs.animPreset)
+        animOptionsContainer.addView(animSegView)
+
+        // Collapsible "Customize ▾ / ▴" toggle row (collapsed by default)
+        animCustomizeToggleView = TextView(this).apply {
+            text = "Customize ▾"
+            textSize = 13f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextColor(colPrimary)
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(10), dp(4), dp(4))
+            setOnClickListener {
+                isAnimCustomExpanded = !isAnimCustomExpanded
+                animCustomContainer.visibility = if (isAnimCustomExpanded) View.VISIBLE else View.GONE
+                text = if (isAnimCustomExpanded) "Customize ▴" else "Customize ▾"
+            }
+        }
+        animOptionsContainer.addView(animCustomizeToggleView)
+
+        animCustomContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(dp(2), dp(6), dp(2), 0)
+        }
+
+        // 1. Duration slider (50..220ms)
+        val durHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        durHeader.addView(TextView(this).apply {
+            text = "Duration"
+            textSize = 13f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextColor(colOnSurfaceVariant)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        animDurationChip = createChip(
+            "${snapAnimDuration(remotePrefs.animDurationMs)} ms",
+            colPrimaryContainer,
+            colOnPrimaryContainer
+        ).apply {
+            typeface = Typeface.MONOSPACE
+        }
+        durHeader.addView(animDurationChip)
+        animCustomContainer.addView(durHeader)
+
+        animDurationSlider = Slider(this).apply {
+            valueFrom = KeyboardPrefs.MIN_ANIM_DURATION_MS.toFloat()
+            valueTo = KeyboardPrefs.MAX_ANIM_DURATION_MS.toFloat()
+            stepSize = 5f
+            value = snapAnimDuration(remotePrefs.animDurationMs).toFloat()
+            addOnChangeListener { _, newValue, fromUser ->
+                val v = newValue.roundToInt()
+                animDurationChip.text = "$v ms"
+                if (fromUser && !isSyncingUi) {
+                    remotePrefs.animDurationMs = v
+                    markAnimCustom()
+                }
+            }
+        }
+        animCustomContainer.addView(animDurationSlider)
+
+        // 2. Press depth slider (0..100%)
+        val depthHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(4) }
+        }
+        depthHeader.addView(TextView(this).apply {
+            text = "Press depth"
+            textSize = 13f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextColor(colOnSurfaceVariant)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        animDepthChip = createChip(
+            "${snapAnimPercent(remotePrefs.animScaleDepth)}%",
+            colPrimaryContainer,
+            colOnPrimaryContainer
+        ).apply {
+            typeface = Typeface.MONOSPACE
+        }
+        depthHeader.addView(animDepthChip)
+        animCustomContainer.addView(depthHeader)
+
+        animDepthSlider = Slider(this).apply {
+            valueFrom = 0f
+            valueTo = 100f
+            stepSize = 5f
+            value = snapAnimPercent(remotePrefs.animScaleDepth).toFloat()
+            addOnChangeListener { _, newValue, fromUser ->
+                val v = newValue.roundToInt()
+                animDepthChip.text = "${v}%"
+                if (fromUser && !isSyncingUi) {
+                    remotePrefs.animScaleDepth = v
+                    markAnimCustom()
+                }
+            }
+        }
+        animCustomContainer.addView(animDepthSlider)
+
+        // 3. Spring bounce slider (0..100%)
+        val bounceHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(4) }
+        }
+        bounceHeader.addView(TextView(this).apply {
+            text = "Spring bounce"
+            textSize = 13f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextColor(colOnSurfaceVariant)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        animBounceChip = createChip(
+            "${snapAnimPercent(remotePrefs.animBounce)}%",
+            colPrimaryContainer,
+            colOnPrimaryContainer
+        ).apply {
+            typeface = Typeface.MONOSPACE
+        }
+        bounceHeader.addView(animBounceChip)
+        animCustomContainer.addView(bounceHeader)
+
+        animBounceSlider = Slider(this).apply {
+            valueFrom = 0f
+            valueTo = 100f
+            stepSize = 5f
+            value = snapAnimPercent(remotePrefs.animBounce).toFloat()
+            addOnChangeListener { _, newValue, fromUser ->
+                val v = newValue.roundToInt()
+                animBounceChip.text = "${v}%"
+                if (fromUser && !isSyncingUi) {
+                    remotePrefs.animBounce = v
+                    markAnimCustom()
+                }
+            }
+        }
+        animCustomContainer.addView(animBounceSlider)
+
+        animCustomContainer.addView(createDivider())
+
+        // 4. Keycap ripple glow switch
+        val rippleRow = createSwitchRow(
+            title = "Keycap ripple glow",
+            subtitle = "Accent ripple expanding inside pressed keys",
+            checked = remotePrefs.animRippleEnabled
+        ) { isChecked ->
+            remotePrefs.animRippleEnabled = isChecked
+            markAnimCustom()
+        }
+        switchAnimRipple = rippleRow.second
+        animCustomContainer.addView(rippleRow.first)
+
+        animCustomContainer.addView(createDivider())
+
+        // 5. Popup lift & fade switch
+        val popFadeRow = createSwitchRow(
+            title = "Popup lift & fade",
+            subtitle = "Smooth 55 ms key preview fade-out",
+            checked = remotePrefs.animPopupFadeEnabled
+        ) { isChecked ->
+            remotePrefs.animPopupFadeEnabled = isChecked
+            markAnimCustom()
+        }
+        switchAnimPopupFade = popFadeRow.second
+        animCustomContainer.addView(popFadeRow.first)
+
+        animCustomContainer.addView(createDivider())
+
+        // 6. Bar & panel transitions switch
+        val panelTransRow = createSwitchRow(
+            title = "Bar & panel transitions",
+            subtitle = "Smooth slide when switching bars or panels",
+            checked = remotePrefs.animPanelTransitionEnabled
+        ) { isChecked ->
+            remotePrefs.animPanelTransitionEnabled = isChecked
+            markAnimCustom()
+        }
+        switchAnimPanelTransition = panelTransRow.second
+        animCustomContainer.addView(panelTransRow.first)
+
+        animOptionsContainer.addView(animCustomContainer)
+        body.addView(animOptionsContainer)
 
         body.addView(createDivider())
 
@@ -2185,6 +2455,7 @@ class SettingsActivity : AppCompatActivity() {
             switchDynamicHitbox.isChecked = remotePrefs.dynamicHitboxEnabled
             switchClipboard.isChecked = remotePrefs.clipboardEnabled
             clipAutoClearContainer.visibility = if (remotePrefs.clipboardEnabled) View.VISIBLE else View.GONE
+            switchScreenshotClipboard.isChecked = remotePrefs.screenshotClipboardEnabled
 
             switchLongPress.isChecked = remotePrefs.longPressSymbols
             switchSpaceGlide.isChecked = remotePrefs.spaceCursorGlideEnabled
@@ -2194,6 +2465,26 @@ class SettingsActivity : AppCompatActivity() {
             switchCustomCss.isChecked = remotePrefs.customCssEnabled
             switchKeyPopup.isChecked = remotePrefs.keyPopupEnabled
             switchKeypressAnim.isChecked = remotePrefs.keypressAnimationEnabled
+            animOptionsContainer.visibility = if (remotePrefs.keypressAnimationEnabled) View.VISIBLE else View.GONE
+            updateAnimPresetUi(remotePrefs.animPreset)
+            val snappedAnimDur = snapAnimDuration(remotePrefs.animDurationMs)
+            animDurationChip.text = "$snappedAnimDur ms"
+            if (animDurationSlider.value.roundToInt() != snappedAnimDur) {
+                animDurationSlider.value = snappedAnimDur.toFloat()
+            }
+            val snappedAnimDepth = snapAnimPercent(remotePrefs.animScaleDepth)
+            animDepthChip.text = "${snappedAnimDepth}%"
+            if (animDepthSlider.value.roundToInt() != snappedAnimDepth) {
+                animDepthSlider.value = snappedAnimDepth.toFloat()
+            }
+            val snappedAnimBounce = snapAnimPercent(remotePrefs.animBounce)
+            animBounceChip.text = "${snappedAnimBounce}%"
+            if (animBounceSlider.value.roundToInt() != snappedAnimBounce) {
+                animBounceSlider.value = snappedAnimBounce.toFloat()
+            }
+            switchAnimRipple.isChecked = remotePrefs.animRippleEnabled
+            switchAnimPopupFade.isChecked = remotePrefs.animPopupFadeEnabled
+            switchAnimPanelTransition.isChecked = remotePrefs.animPanelTransitionEnabled
             switchTopUtilityBar.isChecked = remotePrefs.showTopUtilityBar
             switchNumberRow.isChecked = remotePrefs.showNumberRow
             switchSettingsKey.isEnabled = remotePrefs.showTopUtilityBar
@@ -2241,6 +2532,89 @@ class SettingsActivity : AppCompatActivity() {
         )
         val idx = modes.indexOf(mode).let { if (it >= 0) it else 0 }
         updateSegmentedControl(oneHandedSegments, idx, enabled = true)
+    }
+
+    private fun updateAnimPresetUi(preset: Int) {
+        val idx = when (preset) {
+            KeyboardPrefs.ANIM_PRESET_CRISP -> 0
+            KeyboardPrefs.ANIM_PRESET_BOUNCY -> 1
+            KeyboardPrefs.ANIM_PRESET_RIPPLE -> 2
+            else -> -1
+        }
+        updateSegmentedControl(animPresetSegments, idx, enabled = true)
+        animCustomChip.visibility = if (preset == KeyboardPrefs.ANIM_PRESET_CUSTOM) View.VISIBLE else View.GONE
+    }
+
+    private fun markAnimCustom() {
+        if (isSyncingUi) return
+        if (remotePrefs.animPreset != KeyboardPrefs.ANIM_PRESET_CUSTOM) {
+            remotePrefs.animPreset = KeyboardPrefs.ANIM_PRESET_CUSTOM
+        }
+        updateAnimPresetUi(KeyboardPrefs.ANIM_PRESET_CUSTOM)
+    }
+
+    private fun applyAnimPresetFromUi(preset: Int) {
+        val dur: Int
+        val depth: Int
+        val bounce: Int
+        val ripple: Boolean
+        val popupFade = true
+        val panelTransition = true
+        when (preset) {
+            KeyboardPrefs.ANIM_PRESET_CRISP -> {
+                dur = 85
+                depth = 30
+                bounce = 0
+                ripple = false
+            }
+            KeyboardPrefs.ANIM_PRESET_RIPPLE -> {
+                dur = 155
+                depth = 35
+                bounce = 15
+                ripple = true
+            }
+            else -> {
+                dur = 130
+                depth = 55
+                bounce = 55
+                ripple = false
+            }
+        }
+        remotePrefs.animPreset = preset
+        remotePrefs.animDurationMs = dur
+        remotePrefs.animScaleDepth = depth
+        remotePrefs.animBounce = bounce
+        remotePrefs.animRippleEnabled = ripple
+        remotePrefs.animPopupFadeEnabled = popupFade
+        remotePrefs.animPanelTransitionEnabled = panelTransition
+
+        isSyncingUi = true
+        try {
+            updateAnimPresetUi(preset)
+            animDurationChip.text = "$dur ms"
+            animDurationSlider.value = dur.toFloat()
+            animDepthChip.text = "${depth}%"
+            animDepthSlider.value = depth.toFloat()
+            animBounceChip.text = "${bounce}%"
+            animBounceSlider.value = bounce.toFloat()
+            switchAnimRipple.isChecked = ripple
+            switchAnimPopupFade.isChecked = popupFade
+            switchAnimPanelTransition.isChecked = panelTransition
+        } finally {
+            isSyncingUi = false
+        }
+    }
+
+    private fun snapAnimDuration(ms: Int): Int {
+        val clamped = ms.coerceIn(KeyboardPrefs.MIN_ANIM_DURATION_MS, KeyboardPrefs.MAX_ANIM_DURATION_MS)
+        val steps = ((clamped - KeyboardPrefs.MIN_ANIM_DURATION_MS) / 5.0).roundToInt()
+        return (KeyboardPrefs.MIN_ANIM_DURATION_MS + steps * 5)
+            .coerceIn(KeyboardPrefs.MIN_ANIM_DURATION_MS, KeyboardPrefs.MAX_ANIM_DURATION_MS)
+    }
+
+    private fun snapAnimPercent(pct: Int): Int {
+        val clamped = pct.coerceIn(0, 100)
+        return ((clamped / 5.0).roundToInt() * 5).coerceIn(0, 100)
     }
 
     private fun updateClipAutoClearSegments(minutes: Int) {
@@ -2433,120 +2807,6 @@ class SettingsActivity : AppCompatActivity() {
     // =========================================================================
     // MATERIAL 3 DIALOGS & ACTIONS
     // =========================================================================
-
-    private fun showCssEditorDialog() {
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(12), dp(18), dp(6))
-        }
-
-        val initialCss = remotePrefs.customCss.ifBlank { CssThemeParser.DEFAULT_CSS_TEMPLATE }
-        val editor = EditText(this).apply {
-            setText(initialCss)
-            typeface = Typeface.MONOSPACE
-            textSize = 12.5f
-            setTextColor(colOnSurface)
-            background = pillBg(colSurfaceContainer, 14, colOutlineVariant)
-            gravity = Gravity.TOP or Gravity.START
-            inputType = InputType.TYPE_CLASS_TEXT or
-                InputType.TYPE_TEXT_FLAG_MULTI_LINE or
-                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-            minLines = 9
-            maxLines = 14
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
-        }
-
-        // 1-tap CSS Presets horizontal bar
-        container.addView(TextView(this).apply {
-            text = "1-tap CSS Presets"
-            textSize = 12f
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            setTextColor(colOnSurfaceVariant)
-            setPadding(0, 0, 0, dp(6))
-        })
-
-        val presetScroll = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                bottomMargin = dp(10)
-            }
-        }
-        val presetRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-        }
-        val cssPresets = arrayOf(
-            "Precision Dark" to CssThemeParser.DEFAULT_CSS_TEMPLATE,
-            "Paper Light" to CSS_PRESET_PAPER_LIGHT,
-            "AMOLED Pure" to CSS_PRESET_AMOLED_PURE,
-            "Nord Slate" to CSS_PRESET_NORD_SLATE
-        )
-        for ((name, cssBody) in cssPresets) {
-            presetRow.addView(createChip(name, colSecondaryContainer, colOnSecondaryContainer).apply {
-                setPadding(dp(12), dp(7), dp(12), dp(7))
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    marginEnd = dp(8)
-                }
-                setOnClickListener {
-                    editor.setText(cssBody)
-                    Toast.makeText(this@SettingsActivity, "Loaded $name preset", Toast.LENGTH_SHORT).show()
-                }
-            })
-        }
-        presetScroll.addView(presetRow)
-        container.addView(presetScroll)
-
-        // Reset & Copy row
-        val toolRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                bottomMargin = dp(10)
-            }
-        }
-        val btnReset = createOutlinedButton("Reset") {
-            editor.setText(CssThemeParser.DEFAULT_CSS_TEMPLATE)
-            Toast.makeText(this, "Reset to default CSS template", Toast.LENGTH_SHORT).show()
-        }.apply {
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = dp(8)
-            }
-        }
-        val btnCopy = createOutlinedButton("Copy") {
-            val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-            cm.setPrimaryClip(ClipData.newPlainText("True Light CSS", editor.text.toString()))
-            Toast.makeText(this, "CSS copied to clipboard", Toast.LENGTH_SHORT).show()
-        }.apply {
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        toolRow.addView(btnReset)
-        toolRow.addView(btnCopy)
-        container.addView(toolRow)
-        container.addView(editor)
-
-        MaterialAlertDialogBuilder(this)
-            .setTitle("Custom CSS Style Sheet")
-            .setView(container)
-            .setPositiveButton("Apply") { _, _ ->
-                remotePrefs.customCss = editor.text.toString()
-                remotePrefs.customCssEnabled = true
-                syncUiFromPrefs()
-                Toast.makeText(this, "Custom CSS style applied", Toast.LENGTH_SHORT).show()
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
-    }
 
     private fun showImportOptionsDialog() {
         val options = arrayOf(

@@ -4,6 +4,22 @@ All notable changes to **True Light Keyboard** are documented in this file.
 
 ---
 
+## [1.7.0] — 2026-12-03
+
+### New
+- **Theme & CSS Studio**: Full-screen Material 3 theme studio with an interactive, tappable 60fps live keyboard preview, 8 curated designer presets (**Precision Dark**, **Paper Light**, **AMOLED Pure**, **Nord Slate**, **Tokyo Night**, **Catppuccin Mocha**, **Sunset Glass**, **Matcha Cream**), a 2-way synced **Visual Builder** (solid or `linear-gradient` backgrounds, 14 color swatches with inline HSV + Alpha + Hex picker, shape & typography sliders) and **CSS Code Editor** (live diagnostics, quick-insert chips, copy/paste) supporting **24 CSS properties** (`linear-gradient`, `rgba`, `key-opacity`, `space-bg`, `popup-bg`, `popup-text-color`, `key-shadow-color`, `font-weight`, `font-family`, and more).
+- **Quick-Paste Pill with Micro-Thumbnails**: Recently copied text, images, or screenshots automatically appear as a sleek 1-tap Material 3 pill with live rounded image micro-thumbnails (for image/screenshot clips) and an inline dismiss (`×`) button in the idle top bar.
+- **Configurable Zero-Allocation Animation Engine**: Choose **Crisp**, **Bouncy**, or **Ripple** presets—or expand **Customize** under **Settings → Style → Keypress & UI animation** to fine-tune duration (`50–220 ms`), press depth (`0–100%`), spring bounce (`0–100%`), keycap ripple glow, popup lift & fade, and bar/panel transitions (100% zero-allocation inside `onDraw` and zero frames when disabled).
+- **Save Recent Screenshots to Clipboard**: Opt-in toggle under **Settings → Typing → Clipboard history** requests media image permission (`READ_MEDIA_IMAGES` / `READ_EXTERNAL_STORAGE`) and automatically adds recent screenshots to your RAM clipboard and Quick-Paste bar.
+
+### Improved
+- **Center-First Zero-Scroll Suggestion Bar & Evenly-Spaced Idle Utility Bar**: Primary suggestions anchor in the center as a Material 3 tonal pill alongside a left `>` button to reveal the utility bar mid-word, long-press any suggestion to forget mistakenly learned words, and balanced full-width idle utility tools including 1-tap **Emoji Search**.
+
+### Fixed
+- **Emoji Recents Refresh**: Opening the Emoji panel immediately refreshes the Recents snapshot so newly tapped emojis appear without needing to switch tabs.
+
+---
+
 ## [1.6.0] — 2026-11-29
 
 ### New

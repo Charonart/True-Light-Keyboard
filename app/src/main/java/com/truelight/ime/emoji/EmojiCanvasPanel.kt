@@ -161,6 +161,8 @@ class EmojiCanvasPanel(
     private var selectedCategory = EmojiData.CAT_SMILEYS
     private var scrollOffsetY = 0f
     private var maxScrollY = 0f
+    private val frozenRecents = ArrayList<String>(30)
+    private var isRecentsFrozen = false
 
     private var cellHeight = 0f
     private var kaomojiBaseTextSize = 13.5f * theme.density
@@ -240,7 +242,21 @@ class EmojiCanvasPanel(
         isTabTouch = false
         isTabDragging = false
         pressedCellIndex = -1
+        isRecentsFrozen = false
         clearSkinTonePopup()
+    }
+
+    private fun refreshFrozenRecents() {
+        frozenRecents.clear()
+        frozenRecents.addAll(historyManager.getRecentList())
+        isRecentsFrozen = true
+    }
+
+    fun refreshRecentsSnapshot() {
+        refreshFrozenRecents()
+        if (selectedCategory == EmojiData.CAT_RECENTS) {
+            recalcMaxScroll()
+        }
     }
 
     private fun clearSkinTonePopup() {
@@ -298,6 +314,9 @@ class EmojiCanvasPanel(
         kaomojiBaseTextSize = (cellHeight * 0.29f).coerceIn(11f * theme.density, 15f * theme.density)
         kaomojiPaint.textSize = kaomojiBaseTextSize
 
+        if (selectedCategory == EmojiData.CAT_RECENTS && !isRecentsFrozen) {
+            refreshFrozenRecents()
+        }
         recalcMaxScroll()
     }
 
@@ -326,7 +345,8 @@ class EmojiCanvasPanel(
 
     private fun getActiveCategoryCount(): Int {
         return if (selectedCategory == EmojiData.CAT_RECENTS) {
-            historyManager.getRecentList().size
+            if (!isRecentsFrozen) refreshFrozenRecents()
+            frozenRecents.size
         } else {
             EmojiData.ALL_CATEGORIES[selectedCategory].size
         }
@@ -334,8 +354,8 @@ class EmojiCanvasPanel(
 
     private fun getItemAt(index: Int): String? {
         return if (selectedCategory == EmojiData.CAT_RECENTS) {
-            val list = historyManager.getRecentList()
-            if (index in list.indices) list[index] else null
+            if (!isRecentsFrozen) refreshFrozenRecents()
+            if (index in 0 until frozenRecents.size) frozenRecents[index] else null
         } else {
             val arr = EmojiData.ALL_CATEGORIES[selectedCategory]
             if (index in arr.indices) arr[index] else null
@@ -897,9 +917,6 @@ class EmojiCanvasPanel(
             pressedCellIndex = -1
             if (chosen != null) {
                 historyManager.addRecent(chosen)
-                if (selectedCategory == EmojiData.CAT_RECENTS) {
-                    recalcMaxScroll()
-                }
                 onEmojiSelected(chosen)
             }
             return true
@@ -923,6 +940,11 @@ class EmojiCanvasPanel(
                     .toInt()
                     .coerceIn(0, EmojiData.CATEGORY_COUNT - 1)
                 selectedCategory = tappedTab
+                if (tappedTab == EmojiData.CAT_RECENTS) {
+                    refreshFrozenRecents()
+                } else {
+                    isRecentsFrozen = false
+                }
                 ensureTabVisible(tappedTab)
                 scroller.forceFinished(true)
                 scrollOffsetY = 0f
@@ -979,9 +1001,6 @@ class EmojiCanvasPanel(
             val item = getItemAt(index)
             if (item != null) {
                 historyManager.addRecent(item)
-                if (selectedCategory == EmojiData.CAT_RECENTS) {
-                    recalcMaxScroll()
-                }
                 onEmojiSelected(item)
                 return true
             }

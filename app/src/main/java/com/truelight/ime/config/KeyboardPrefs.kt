@@ -46,6 +46,23 @@ class KeyboardPrefs(context: Context) {
         const val KEY_SHOW_EMOJI_KEY = "show_emoji_key"
         const val KEY_KEYPRESS_ANIMATION = "keypress_animation"
 
+        const val KEY_ANIM_PRESET = "anim_preset"
+        const val ANIM_PRESET_CRISP = 0
+        const val ANIM_PRESET_BOUNCY = 1
+        const val ANIM_PRESET_RIPPLE = 2
+        const val ANIM_PRESET_CUSTOM = 3
+        const val KEY_ANIM_DURATION_MS = "anim_duration_ms"
+        const val MIN_ANIM_DURATION_MS = 50
+        const val MAX_ANIM_DURATION_MS = 220
+        const val DEFAULT_ANIM_DURATION_MS = 130
+        const val KEY_ANIM_SCALE_DEPTH = "anim_scale_depth"
+        const val DEFAULT_ANIM_SCALE_DEPTH = 55
+        const val KEY_ANIM_BOUNCE = "anim_bounce"
+        const val DEFAULT_ANIM_BOUNCE = 55
+        const val KEY_ANIM_RIPPLE = "anim_ripple"
+        const val KEY_ANIM_POPUP_FADE = "anim_popup_fade"
+        const val KEY_ANIM_PANEL_TRANSITION = "anim_panel_transition"
+
         const val KEY_VI_AUTO_RESTORE = "vi_auto_restore"
         const val KEY_SMART_PUNCTUATION = "smart_punctuation"
         const val KEY_SPACE_CURSOR_GLIDE = "space_cursor_glide"
@@ -77,6 +94,7 @@ class KeyboardPrefs(context: Context) {
         const val ONE_HANDED_RIGHT = 2
 
         const val KEY_CLIPBOARD_AUTO_CLEAR_MIN = "clipboard_auto_clear_min"
+        const val KEY_SCREENSHOT_CLIPBOARD = "screenshot_clipboard"
         const val CLIP_AUTO_CLEAR_OFF = 0
         const val CLIP_AUTO_CLEAR_15M = 15
         const val CLIP_AUTO_CLEAR_30M = 30
@@ -275,6 +293,46 @@ class KeyboardPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_KEYPRESS_ANIMATION, true)
         set(value) = prefs.edit().putBoolean(KEY_KEYPRESS_ANIMATION, value).apply()
 
+    var animPreset: Int
+        get() = prefs.getInt(KEY_ANIM_PRESET, ANIM_PRESET_BOUNCY)
+            .coerceIn(ANIM_PRESET_CRISP, ANIM_PRESET_CUSTOM)
+        set(value) = prefs.edit()
+            .putInt(KEY_ANIM_PRESET, value.coerceIn(ANIM_PRESET_CRISP, ANIM_PRESET_CUSTOM))
+            .apply()
+
+    var animDurationMs: Int
+        get() = prefs.getInt(KEY_ANIM_DURATION_MS, DEFAULT_ANIM_DURATION_MS)
+            .coerceIn(MIN_ANIM_DURATION_MS, MAX_ANIM_DURATION_MS)
+        set(value) = prefs.edit()
+            .putInt(KEY_ANIM_DURATION_MS, value.coerceIn(MIN_ANIM_DURATION_MS, MAX_ANIM_DURATION_MS))
+            .apply()
+
+    var animScaleDepth: Int
+        get() = prefs.getInt(KEY_ANIM_SCALE_DEPTH, DEFAULT_ANIM_SCALE_DEPTH)
+            .coerceIn(0, 100)
+        set(value) = prefs.edit()
+            .putInt(KEY_ANIM_SCALE_DEPTH, value.coerceIn(0, 100))
+            .apply()
+
+    var animBounce: Int
+        get() = prefs.getInt(KEY_ANIM_BOUNCE, DEFAULT_ANIM_BOUNCE)
+            .coerceIn(0, 100)
+        set(value) = prefs.edit()
+            .putInt(KEY_ANIM_BOUNCE, value.coerceIn(0, 100))
+            .apply()
+
+    var animRippleEnabled: Boolean
+        get() = prefs.getBoolean(KEY_ANIM_RIPPLE, false)
+        set(value) = prefs.edit().putBoolean(KEY_ANIM_RIPPLE, value).apply()
+
+    var animPopupFadeEnabled: Boolean
+        get() = prefs.getBoolean(KEY_ANIM_POPUP_FADE, true)
+        set(value) = prefs.edit().putBoolean(KEY_ANIM_POPUP_FADE, value).apply()
+
+    var animPanelTransitionEnabled: Boolean
+        get() = prefs.getBoolean(KEY_ANIM_PANEL_TRANSITION, true)
+        set(value) = prefs.edit().putBoolean(KEY_ANIM_PANEL_TRANSITION, value).apply()
+
     var viAutoRestoreEnabled: Boolean
         get() = prefs.getBoolean(KEY_VI_AUTO_RESTORE, true)
         set(value) = prefs.edit().putBoolean(KEY_VI_AUTO_RESTORE, value).apply()
@@ -385,6 +443,10 @@ class KeyboardPrefs(context: Context) {
     var aggressiveStandbyTrimEnabled: Boolean
         get() = prefs.getBoolean(KEY_AGGRESSIVE_STANDBY_TRIM, true)
         set(value) = prefs.edit().putBoolean(KEY_AGGRESSIVE_STANDBY_TRIM, value).apply()
+
+    var screenshotClipboardEnabled: Boolean
+        get() = prefs.getBoolean(KEY_SCREENSHOT_CLIPBOARD, false)
+        set(value) = prefs.edit().putBoolean(KEY_SCREENSHOT_CLIPBOARD, value).apply()
 
     private fun sanitizeClipboardAutoClearMinutes(minutes: Int): Int = when (minutes) {
         CLIP_AUTO_CLEAR_15M, CLIP_AUTO_CLEAR_30M, CLIP_AUTO_CLEAR_60M -> minutes
