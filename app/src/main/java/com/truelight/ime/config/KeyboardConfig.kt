@@ -60,5 +60,11 @@ data class KeyboardConfig(
     val soundClickNoise: Int = KeyboardPrefs.DEFAULT_SOUND_CLICK_NOISE,
     val soundPitchVariance: Int = KeyboardPrefs.DEFAULT_SOUND_PITCH_VARIANCE,
     val soundModifierOffset: Boolean = KeyboardPrefs.DEFAULT_SOUND_MODIFIER_OFFSET,
-    val soundAssetsRevision: Int = 0
+    val soundAssetsRevision: Int = 0,
+    val keymapEnabled: Boolean = KeyboardPrefs.DEFAULT_KEYMAP_ENABLED,
+    val keymapOverridesJson: String = KeyboardPrefs.DEFAULT_KEYMAP_OVERRIDES_JSON,
+    val customLayersJson: String = KeyboardPrefs.DEFAULT_CUSTOM_LAYERS_JSON,
+    val flickEnabled: Boolean = KeyboardPrefs.DEFAULT_FLICK_ENABLED,
+    val flickThresholdDp: Int = KeyboardPrefs.DEFAULT_FLICK_THRESHOLD_DP,
+    val keymapRevision: Int = 0
 )

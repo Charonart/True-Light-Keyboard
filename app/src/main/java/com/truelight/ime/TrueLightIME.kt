@@ -18,6 +18,7 @@ import android.view.WindowInsetsController
 import android.view.inputmethod.EditorInfo
 import com.truelight.ime.bridge.InputConnectionBroker
 import com.truelight.ime.clipboard.ClipboardHistoryManager
+import com.truelight.ime.config.KeyActionKind
 import com.truelight.ime.config.KeyboardConfig
 import com.truelight.ime.config.KeyboardPrefs
 import com.truelight.ime.config.PrefsProvider
@@ -285,7 +286,13 @@ class TrueLightIME : InputMethodService(),
             KeyboardPrefs.KEY_SOUND_MODIFIER_OFFSET,
             KeyboardPrefs.KEY_SOUND_ASSETS_REVISION,
             KeyboardPrefs.KEY_HAPTIC_ON_RELEASE,
-            KeyboardPrefs.KEY_HAPTIC_DURATION_MS -> {
+            KeyboardPrefs.KEY_HAPTIC_DURATION_MS,
+            KeyboardPrefs.KEY_KEYMAP_ENABLED,
+            KeyboardPrefs.KEY_KEYMAP_OVERRIDES_JSON,
+            KeyboardPrefs.KEY_CUSTOM_LAYERS_JSON,
+            KeyboardPrefs.KEY_FLICK_ENABLED,
+            KeyboardPrefs.KEY_FLICK_THRESHOLD_DP,
+            KeyboardPrefs.KEY_KEYMAP_REVISION -> {
                 applySettingsToView()
             }
             KeyboardPrefs.KEY_BG_IMAGE_ENABLED,
@@ -455,7 +462,13 @@ class TrueLightIME : InputMethodService(),
             soundClickNoise = prefs.soundClickNoise,
             soundPitchVariance = prefs.soundPitchVariance,
             soundModifierOffset = prefs.soundModifierOffset,
-            soundAssetsRevision = prefs.soundAssetsRevision
+            soundAssetsRevision = prefs.soundAssetsRevision,
+            keymapEnabled = prefs.keymapEnabled,
+            keymapOverridesJson = prefs.keymapOverridesJson,
+            customLayersJson = prefs.customLayersJson,
+            flickEnabled = prefs.flickEnabled,
+            flickThresholdDp = prefs.flickThresholdDp,
+            keymapRevision = prefs.keymapRevision
         )
     }
 
@@ -964,5 +977,181 @@ class TrueLightIME : InputMethodService(),
         syncNextLetterMask()
         updateAutoCaps()
         keyboardView?.invalidate()
+    }
+
+    private fun flushComposingForCustomAction() {
+        if (activeEngine.length() > 0) {
+            broker.finishComposingText()
+            activeEngine.reset()
+            suggestionManager.clearSuggestions()
+        }
+    }
+
+    override fun onCustomKeyAction(kind: Int, value: String) {
+        when (kind) {
+            KeyActionKind.TEXT -> {
+                lastSwipeDeletedText = null
+                flushComposingForCustomAction()
+                suggestionManager.clearUndo()
+                if (value.isNotEmpty()) {
+                    broker.commitText(value, 1)
+                }
+                syncNextLetterMask()
+                updateAutoCaps()
+                keyboardView?.invalidate()
+            }
+
+            KeyActionKind.SWITCH_LAYER -> {
+                val target = value.trim()
+                if (target.isEmpty() ||
+                    target.equals("alpha", ignoreCase = true) ||
+                    target.equals("qwerty", ignoreCase = true)
+                ) {
+                    keyboardView?.switchToAlpha()
+                } else {
+                    keyboardView?.switchCustomLayer(target)
+                }
+            }
+
+            KeyActionKind.ACTION -> {
+                when (value.trim().uppercase()) {
+                    "TAB" -> {
+                        lastSwipeDeletedText = null
+                        flushComposingForCustomAction()
+                        suggestionManager.clearUndo()
+                        broker.commitText("\t", 1)
+                        syncNextLetterMask()
+                        keyboardView?.invalidate()
+                    }
+                    "ESC" -> {
+                        flushComposingForCustomAction()
+                        broker.sendDirectKeyEvent(KeyEvent.KEYCODE_ESCAPE)
+                        syncNextLetterMask()
+                        keyboardView?.invalidate()
+                    }
+                    "UNDO" -> onUndoAction()
+                    "REDO" -> {
+                        flushComposingForCustomAction()
+                        val ic = currentInputConnection
+                        if (ic != null) {
+                            val handled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                                ic.performContextMenuAction(android.R.id.redo)
+                            if (!handled) {
+                                val now = SystemClock.uptimeMillis()
+                                val metaState = KeyEvent.META_CTRL_ON or
+                                    KeyEvent.META_CTRL_LEFT_ON or
+                                    KeyEvent.META_SHIFT_ON or
+                                    KeyEvent.META_SHIFT_LEFT_ON
+                                ic.sendKeyEvent(
+                                    KeyEvent(
+                                        now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_Z, 0, metaState,
+                                        KeyCharacterMap.VIRTUAL_KEYBOARD, 0, KeyEvent.FLAG_SOFT_KEYBOARD
+                                    )
+                                )
+                                ic.sendKeyEvent(
+                                    KeyEvent(
+                                        now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_Z, 0, metaState,
+                                        KeyCharacterMap.VIRTUAL_KEYBOARD, 0, KeyEvent.FLAG_SOFT_KEYBOARD
+                                    )
+                                )
+                            }
+                        }
+                        syncNextLetterMask()
+                        updateAutoCaps()
+                        keyboardView?.invalidate()
+                    }
+                    "COPY" -> {
+                        flushComposingForCustomAction()
+                        currentInputConnection?.performContextMenuAction(android.R.id.copy)
+                        syncNextLetterMask()
+                        keyboardView?.invalidate()
+                    }
+                    "PASTE" -> {
+                        lastSwipeDeletedText = null
+                        flushComposingForCustomAction()
+                        suggestionManager.clearUndo()
+                        currentInputConnection?.performContextMenuAction(android.R.id.paste)
+                        syncNextLetterMask()
+                        updateAutoCaps()
+                        keyboardView?.invalidate()
+                    }
+                    "CUT" -> {
+                        lastSwipeDeletedText = null
+                        flushComposingForCustomAction()
+                        suggestionManager.clearUndo()
+                        currentInputConnection?.performContextMenuAction(android.R.id.cut)
+                        syncNextLetterMask()
+                        updateAutoCaps()
+                        keyboardView?.invalidate()
+                    }
+                    "SELECT_ALL" -> {
+                        flushComposingForCustomAction()
+                        currentInputConnection?.performContextMenuAction(android.R.id.selectAll)
+                        syncNextLetterMask()
+                        keyboardView?.invalidate()
+                    }
+                    "CURSOR_LEFT" -> onMoveCursor(-1)
+                    "CURSOR_RIGHT" -> onMoveCursor(1)
+                    "CURSOR_UP" -> {
+                        flushComposingForCustomAction()
+                        broker.sendDirectKeyEvent(KeyEvent.KEYCODE_DPAD_UP)
+                        syncNextLetterMask()
+                        updateAutoCaps()
+                        keyboardView?.invalidate()
+                    }
+                    "CURSOR_DOWN" -> {
+                        flushComposingForCustomAction()
+                        broker.sendDirectKeyEvent(KeyEvent.KEYCODE_DPAD_DOWN)
+                        syncNextLetterMask()
+                        updateAutoCaps()
+                        keyboardView?.invalidate()
+                    }
+                    "HOME" -> {
+                        flushComposingForCustomAction()
+                        broker.sendDirectKeyEvent(KeyEvent.KEYCODE_MOVE_HOME)
+                        syncNextLetterMask()
+                        updateAutoCaps()
+                        keyboardView?.invalidate()
+                    }
+                    "END" -> {
+                        flushComposingForCustomAction()
+                        broker.sendDirectKeyEvent(KeyEvent.KEYCODE_MOVE_END)
+                        syncNextLetterMask()
+                        updateAutoCaps()
+                        keyboardView?.invalidate()
+                    }
+                    "SHIFT" -> {
+                        keyboardView?.let { v ->
+                            v.layout.updateShiftState(!v.layout.isShifted, false)
+                            v.invalidate()
+                        }
+                    }
+                    "DELETE" -> onBackspace(false)
+                    "ENTER" -> onEnter()
+                    "SPACE" -> onSpace()
+                    "EMOJI" -> {
+                        keyboardView?.let { v -> v.setEmojiMode(!v.isEmojiMode) }
+                    }
+                    "CLIPBOARD" -> {
+                        flushComposingForCustomAction()
+                        val latest = if (prefs.clipboardEnabled && !incognitoActive) {
+                            clipboardManager.getClips().firstOrNull()
+                        } else {
+                            null
+                        }
+                        if (!latest.isNullOrEmpty()) {
+                            broker.commitText(latest, 1)
+                        } else {
+                            currentInputConnection?.performContextMenuAction(android.R.id.paste)
+                        }
+                        syncNextLetterMask()
+                        updateAutoCaps()
+                        keyboardView?.invalidate()
+                    }
+                    "HIDE_KB" -> onHideKeyboardAction()
+                    "LANG_SWITCH" -> onLanguageToggle()
+                }
+            }
+        }
     }
 }

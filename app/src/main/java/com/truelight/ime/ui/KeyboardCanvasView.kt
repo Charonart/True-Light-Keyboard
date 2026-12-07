@@ -24,6 +24,7 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.inputmethod.EditorInfo
 import com.truelight.ime.clipboard.ClipboardHistoryManager
+import com.truelight.ime.config.KeyActionKind
 import com.truelight.ime.config.KeyboardConfig
 import com.truelight.ime.config.KeyboardPrefs
 import com.truelight.ime.emoji.EmojiCanvasPanel
@@ -70,6 +71,7 @@ class KeyboardCanvasView(context: Context) : View(context) {
         fun onToggleIncognito(): Boolean = false
         fun onHideKeyboardAction() {}
         fun onSwipeUndoDelete() {}
+        fun onCustomKeyAction(kind: Int, value: String) {}
     }
 
     companion object {
@@ -88,9 +90,11 @@ class KeyboardCanvasView(context: Context) : View(context) {
         private const val STRIP_ACTION_CURSOR = 11
         private const val STRIP_ACTION_UNDO = 12
         private const val STRIP_ACTION_INCOGNITO = 13
+        private const val STRIP_ACTION_LAYERS = 14
 
-        private const val MAX_IDLE_STRIP_ACTIONS = 10
-        private const val MAX_TOOLBAR_TOOLS = 8
+        private const val MAX_IDLE_STRIP_ACTIONS = 12
+        private const val MAX_TOOLBAR_TOOLS = 9
+        private const val DOUBLE_TAP_WINDOW_MS = 260L
         private const val CURSOR_STRIP_SLOTS = 5
         private const val PANEL_TRANSITION_MS = 110L
 
@@ -193,6 +197,15 @@ class KeyboardCanvasView(context: Context) : View(context) {
     var gestureSpaceSwipe: Int = KeyboardPrefs.GESTURE_ACTION_CURSOR
     var gestureSwipeUp: Int = KeyboardPrefs.GESTURE_ACTION_NONE
     var gestureSwipeDown: Int = KeyboardPrefs.GESTURE_ACTION_NONE
+    var keymapEnabled: Boolean = true
+    var flickEnabled: Boolean = true
+    var flickThresholdDp: Int = KeyboardPrefs.DEFAULT_FLICK_THRESHOLD_DP
+    private var lastKeymapEnabled: Boolean = false
+    private var lastKeymapRevision: Int = -1
+    private var lastKeymapOverridesJson: String = ""
+    private var lastCustomLayersJson: String = ""
+    private var lastTapToken: String? = null
+    private var lastTapTimeMs: Long = 0L
     private var incognitoActive: Boolean = false
     private var isCursorStripMode: Boolean = false
     private var pressedCursorStripBtn: Int = -1
@@ -457,6 +470,25 @@ class KeyboardCanvasView(context: Context) : View(context) {
             if (slot !in 0 until MAX_POINTERS) return
             val key = pointerKeys[slot] ?: return
 
+            if (keymapEnabled && key.customLongKind != KeyActionKind.NONE) {
+                pointerLongPressConsumed[slot] = true
+                longPressSlot = -1
+                if (spaceSlot == slot) {
+                    spaceSlot = -1
+                    spaceGlideActive = false
+                }
+                if (deleteSlot == slot) {
+                    mainHandler.removeCallbacks(backspaceRepeatRunnable)
+                    deleteSlot = -1
+                }
+                releaseKeyVisual(key, slot)
+                pointerKeys[slot] = null
+                triggerHaptic()
+                invalidate()
+                actionListener?.onCustomKeyAction(key.customLongKind, key.customLongValue ?: "")
+                return
+            }
+
             if (key.type == KeyModel.TYPE_ENTER) {
                 pointerLongPressConsumed[slot] = true
                 longPressSlot = -1
@@ -545,6 +577,14 @@ class KeyboardCanvasView(context: Context) : View(context) {
         }
     }
 
+    fun switchCustomLayer(layerId: String) {
+        resetAllTouches()
+        clearKeyAnimations()
+        layout.switchToCustomLayer(layerId)
+        triggerPanelTransition()
+        invalidate()
+    }
+
     private fun parseToolbarOrder(orderCsv: String) {
         var count = 0
         val len = orderCsv.length
@@ -561,6 +601,7 @@ class KeyboardCanvasView(context: Context) : View(context) {
                 "cursor" -> STRIP_ACTION_CURSOR
                 "undo" -> STRIP_ACTION_UNDO
                 "incognito" -> STRIP_ACTION_INCOGNITO
+                "layers" -> STRIP_ACTION_LAYERS
                 "settings" -> STRIP_ACTION_SETTINGS
                 else -> STRIP_ACTION_NONE
             }
@@ -747,6 +788,10 @@ class KeyboardCanvasView(context: Context) : View(context) {
         gestureSpaceSwipe = config.gestureSpaceSwipe
         gestureSwipeUp = config.gestureSwipeUp
         gestureSwipeDown = config.gestureSwipeDown
+        keymapEnabled = config.keymapEnabled
+        flickEnabled = config.flickEnabled
+        flickThresholdDp = config.flickThresholdDp
+            .coerceIn(KeyboardPrefs.MIN_FLICK_THRESHOLD_DP, KeyboardPrefs.MAX_FLICK_THRESHOLD_DP)
         parseToolbarOrder(config.toolbarOrder)
 
         if (!keypressAnimationEnabled) {
@@ -761,6 +806,21 @@ class KeyboardCanvasView(context: Context) : View(context) {
             periodKey = config.showPeriodKey
         )
         layout.setLanguage(config.languageSpec, config.multipleLanguages)
+        val keymapChanged = lastKeymapEnabled != config.keymapEnabled ||
+            lastKeymapRevision != config.keymapRevision ||
+            lastKeymapOverridesJson != config.keymapOverridesJson ||
+            lastCustomLayersJson != config.customLayersJson
+        if (keymapChanged) {
+            lastKeymapEnabled = config.keymapEnabled
+            lastKeymapRevision = config.keymapRevision
+            lastKeymapOverridesJson = config.keymapOverridesJson
+            lastCustomLayersJson = config.customLayersJson
+            layout.applyKeymapConfig(
+                config.keymapEnabled,
+                config.keymapOverridesJson,
+                config.customLayersJson
+            )
+        }
         requestLayout()
         if (width > 0 && height > 0) {
             remeasureInternal(width, height)
@@ -1357,14 +1417,24 @@ class KeyboardCanvasView(context: Context) : View(context) {
             // Draw key content (Vector icon or styled typography)
             drawKeyContent(canvas, key, isAccentKey, perKeyOverride?.textColor)
 
-            // Draw secondary/sub-label if enabled
-            if (layout.showSubLabels && layout.currentMode == KeyboardLayout.Mode.ALPHA) {
-                val sub = key.subLabel
-                if (sub != null) {
+            // Draw secondary/sub-label if enabled, or subtle flick-up hint (0 alloc)
+            val sub = if (layout.showSubLabels && layout.currentMode == KeyboardLayout.Mode.ALPHA) {
+                key.subLabel
+            } else {
+                null
+            }
+            if (sub != null) {
+                val subPaint = theme.textSecondaryPaint
+                val subY = b.top + (b.height() * 0.28f)
+                val subX = b.right - (b.width() * 0.21f)
+                canvas.drawText(sub, subX, subY, subPaint)
+            } else if (keymapEnabled && flickEnabled && key.flickUpKind == KeyActionKind.TEXT) {
+                val fv = key.flickUpValue
+                if (fv != null && fv.isNotEmpty() && fv.length <= 2) {
                     val subPaint = theme.textSecondaryPaint
                     val subY = b.top + (b.height() * 0.28f)
                     val subX = b.right - (b.width() * 0.21f)
-                    canvas.drawText(sub, subX, subY, subPaint)
+                    canvas.drawText(fv, subX, subY, subPaint)
                 }
             }
 
@@ -1418,6 +1488,7 @@ class KeyboardCanvasView(context: Context) : View(context) {
     }
 
     private fun resolveKeyToken(key: KeyModel): String {
+        if (key.token.isNotEmpty()) return key.token
         return when (key.type) {
             KeyModel.TYPE_SPACE -> "space"
             KeyModel.TYPE_ENTER -> "enter"
@@ -2058,6 +2129,34 @@ class KeyboardCanvasView(context: Context) : View(context) {
         // Left & right chevrons
         drawChevronIcon(canvas, cx - r * 0.66f, cy, r * 0.44f, pointRight = false, paint)
         drawChevronIcon(canvas, cx + r * 0.66f, cy, r * 0.44f, pointRight = true, paint)
+    }
+
+    private fun drawLayersIcon(canvas: Canvas, cx: Float, cy: Float, r: Float, active: Boolean) {
+        val strokePaint = if (active) accentStrokePaint else theme.iconSecondaryPaint
+        val path = theme.reusablePath
+
+        // Top stacked diamond layer
+        path.reset()
+        path.moveTo(cx, cy - r * 0.82f)
+        path.lineTo(cx + r * 0.88f, cy - r * 0.24f)
+        path.lineTo(cx, cy + r * 0.28f)
+        path.lineTo(cx - r * 0.88f, cy - r * 0.24f)
+        path.close()
+        canvas.drawPath(path, strokePaint)
+
+        // Middle layer chevron
+        path.reset()
+        path.moveTo(cx - r * 0.82f, cy + r * 0.16f)
+        path.lineTo(cx, cy + r * 0.62f)
+        path.lineTo(cx + r * 0.82f, cy + r * 0.16f)
+        canvas.drawPath(path, strokePaint)
+
+        // Bottom layer chevron
+        path.reset()
+        path.moveTo(cx - r * 0.82f, cy + r * 0.52f)
+        path.lineTo(cx, cy + r * 0.96f)
+        path.lineTo(cx + r * 0.82f, cy + r * 0.52f)
+        canvas.drawPath(path, strokePaint)
     }
 
     private fun drawCursorStrip(canvas: Canvas) {
@@ -2748,6 +2847,18 @@ class KeyboardCanvasView(context: Context) : View(context) {
                                 canvas.drawRoundRect(theme.reusableRectF, pillHalfH, pillHalfH, accentTintPaint)
                             }
                             drawIncognitoIcon(canvas, cx, cy, 8.2f * density, incognitoActive)
+                        }
+                        STRIP_ACTION_LAYERS -> {
+                            val layerActive = (layout.currentMode == KeyboardLayout.Mode.CUSTOM_LAYER)
+                            if (isPressed) {
+                                canvas.drawCircle(cx, cy, circleR, theme.keyPressedPaint)
+                            } else if (layerActive) {
+                                val pillHalfW = 16f * density
+                                val pillHalfH = 12.5f * density
+                                theme.reusableRectF.set(cx - pillHalfW, cy - pillHalfH, cx + pillHalfW, cy + pillHalfH)
+                                canvas.drawRoundRect(theme.reusableRectF, pillHalfH, pillHalfH, accentTintPaint)
+                            }
+                            drawLayersIcon(canvas, cx, cy, 8.0f * density, layerActive)
                         }
                         STRIP_ACTION_SETTINGS -> {
                             if (isPressed) canvas.drawCircle(cx, cy, circleR, theme.keyPressedPaint)
@@ -3470,7 +3581,7 @@ class KeyboardCanvasView(context: Context) : View(context) {
                     return true
                 }
 
-                handlePointerUp(pointerId)
+                handlePointerUp(pointerId, event.getX(actionIndex), event.getY(actionIndex))
 
                 if (event.actionMasked == MotionEvent.ACTION_UP) {
                     // Safety net: ensure no lingering pressed states after final finger lifts
@@ -3597,16 +3708,29 @@ class KeyboardCanvasView(context: Context) : View(context) {
             }
 
             KeyModel.TYPE_NORMAL -> {
-                if (!isEmojiSearchMode && longPressSymbolsEnabled && layout.currentMode == KeyboardLayout.Mode.ALPHA) {
-                    val hasAccents = getAccentVariantsForKey(key) != null
-                    val hasSub = !key.subLabel.isNullOrEmpty()
-                    if (hasAccents || hasSub) {
-                        mainHandler.removeCallbacks(longPressRunnable)
-                        longPressSlot = slot
-                        mainHandler.postDelayed(longPressRunnable, longPressDelayMs)
-                    }
+                if (!isEmojiSearchMode && (
+                    (keymapEnabled && key.customLongKind != KeyActionKind.NONE) ||
+                    (longPressSymbolsEnabled && layout.currentMode == KeyboardLayout.Mode.ALPHA &&
+                        (getAccentVariantsForKey(key) != null || !key.subLabel.isNullOrEmpty()))
+                )) {
+                    mainHandler.removeCallbacks(longPressRunnable)
+                    longPressSlot = slot
+                    mainHandler.postDelayed(longPressRunnable, longPressDelayMs)
                 }
             }
+
+            else -> {
+                if (!isEmojiSearchMode && keymapEnabled && key.customLongKind != KeyActionKind.NONE) {
+                    mainHandler.removeCallbacks(longPressRunnable)
+                    longPressSlot = slot
+                    mainHandler.postDelayed(longPressRunnable, longPressDelayMs)
+                }
+            }
+        }
+        if (!isEmojiSearchMode && keymapEnabled && key.customLongKind != KeyActionKind.NONE && longPressSlot != slot) {
+            mainHandler.removeCallbacks(longPressRunnable)
+            longPressSlot = slot
+            mainHandler.postDelayed(longPressRunnable, longPressDelayMs)
         }
 
         invalidate()
@@ -3793,8 +3917,20 @@ class KeyboardCanvasView(context: Context) : View(context) {
                 }
             }
 
-            // 4. Slide to adjacent key (if long press hasn't already fired)
+            // 4. Slide to adjacent key (if long press hasn't already fired & key isn't flick-enabled)
             if (!pointerLongPressConsumed[slot]) {
+                val lockForFlick = !isEmojiSearchMode && keymapEnabled && flickEnabled && key.hasAnyFlick()
+                if (lockForFlick) {
+                    if (longPressSlot == slot) {
+                        val dx = px - pointerDownX[slot]
+                        val dy = py - pointerDownY[slot]
+                        if (abs(dx) > touchSlop || abs(dy) > touchSlop) {
+                            mainHandler.removeCallbacks(longPressRunnable)
+                            longPressSlot = -1
+                        }
+                    }
+                    continue
+                }
                 val b = key.bounds
                 val hysteresis = 6f * density
                 val withinHysteresis = px >= b.left - hysteresis &&
@@ -3830,12 +3966,15 @@ class KeyboardCanvasView(context: Context) : View(context) {
         }
     }
 
-    private fun handlePointerUp(pointerId: Int) {
+    private fun handlePointerUp(pointerId: Int, upX: Float, upY: Float) {
         val slot = findSlotByPointerId(pointerId)
         if (slot < 0) return
 
         val key = pointerKeys[slot]
         val wasLongConsumed = pointerLongPressConsumed[slot]
+        val downX = pointerDownX[slot]
+        val downY = pointerDownY[slot]
+        val wasDeleteSwipe = (deleteSlot == slot && deleteSwipeTriggered)
 
         // Clear slot first so helper checks reflect remaining active pointers
         pointerIds[slot] = -1
@@ -3933,7 +4072,67 @@ class KeyboardCanvasView(context: Context) : View(context) {
                 return
             }
 
-            if (!wasLongConsumed && !wasSpaceGlide) {
+            if (!wasLongConsumed && !wasSpaceGlide && !wasDeleteSwipe) {
+                // 4-Way Flick detection (zero allocations)
+                if (!isEmojiSearchMode && keymapEnabled && flickEnabled && key.hasAnyFlick() &&
+                    key.type != KeyModel.TYPE_SPACE && key.type != KeyModel.TYPE_DELETE
+                ) {
+                    val dx = upX - downX
+                    val dy = upY - downY
+                    val thresholdPx = flickThresholdDp.coerceIn(
+                        KeyboardPrefs.MIN_FLICK_THRESHOLD_DP,
+                        KeyboardPrefs.MAX_FLICK_THRESHOLD_DP
+                    ) * density
+                    val absDx = abs(dx)
+                    val absDy = abs(dy)
+                    if (absDx >= thresholdPx || absDy >= thresholdPx) {
+                        val flickKind: Int
+                        val flickVal: String?
+                        if (absDy >= absDx) {
+                            if (dy < 0f) {
+                                flickKind = key.flickUpKind
+                                flickVal = key.flickUpValue
+                            } else {
+                                flickKind = key.flickDownKind
+                                flickVal = key.flickDownValue
+                            }
+                        } else {
+                            if (dx < 0f) {
+                                flickKind = key.flickLeftKind
+                                flickVal = key.flickLeftValue
+                            } else {
+                                flickKind = key.flickRightKind
+                                flickVal = key.flickRightValue
+                            }
+                        }
+                        if (flickKind != KeyActionKind.NONE) {
+                            stripToolbarForcedOpen = false
+                            lastTapToken = null
+                            lastTapTimeMs = 0L
+                            actionListener?.onCustomKeyAction(flickKind, flickVal ?: "")
+                            return
+                        }
+                    }
+                }
+
+                // Double-Tap custom action (only runs when key.hasDoubleTap(), 0 latency on normal keys)
+                if (!isEmojiSearchMode && keymapEnabled && key.hasDoubleTap()) {
+                    val nowMs = SystemClock.uptimeMillis()
+                    val tok = resolveKeyToken(key)
+                    if (lastTapToken == tok && (nowMs - lastTapTimeMs) < DOUBLE_TAP_WINDOW_MS) {
+                        lastTapToken = null
+                        lastTapTimeMs = 0L
+                        stripToolbarForcedOpen = false
+                        actionListener?.onCustomKeyAction(key.doubleTapKind, key.doubleTapValue ?: "")
+                        return
+                    }
+                    lastTapToken = tok
+                    lastTapTimeMs = nowMs
+                } else {
+                    lastTapToken = null
+                    lastTapTimeMs = 0L
+                }
+
                 if (wasShiftHold && key.type == KeyModel.TYPE_SHIFT && layout.currentMode == KeyboardLayout.Mode.ALPHA) {
                     handleAlphaShiftUp()
                 } else {
@@ -4191,6 +4390,15 @@ class KeyboardCanvasView(context: Context) : View(context) {
                 playKeySound(KeyModel.TYPE_NORMAL)
                 val nowActive = actionListener?.onToggleIncognito() ?: !incognitoActive
                 setIncognitoActive(nowActive)
+            }
+            STRIP_ACTION_LAYERS -> {
+                triggerHaptic()
+                playKeySound(KeyModel.TYPE_NORMAL)
+                resetAllTouches()
+                clearKeyAnimations()
+                layout.cycleCustomLayer()
+                triggerPanelTransition()
+                invalidate()
             }
             STRIP_ACTION_LANG_PILL,
             STRIP_ACTION_LANG_CENTER -> {
@@ -4665,6 +4873,15 @@ class KeyboardCanvasView(context: Context) : View(context) {
                     return
                 }
             }
+        }
+
+        if (keymapEnabled && key.customTapKind != KeyActionKind.NONE) {
+            stripToolbarForcedOpen = false
+            actionListener?.onCustomKeyAction(key.customTapKind, key.customTapValue ?: "")
+            if (layout.isShifted && !layout.isCapsLock && shiftHoldSlot == -1 && key.type == KeyModel.TYPE_NORMAL) {
+                layout.updateShiftState(shifted = false, caps = false)
+            }
+            return
         }
 
         when (key.type) {

@@ -1,5 +1,9 @@
 package com.truelight.ime.ui
 
+import com.truelight.ime.config.CustomLayerSpec
+import com.truelight.ime.config.KeyActionKind
+import com.truelight.ime.config.KeyOverrideSpec
+import com.truelight.ime.config.KeymapCodec
 import com.truelight.ime.lang.LanguageRegistry
 import com.truelight.ime.lang.LanguageSpec
 import com.truelight.ime.ui.theme.KeyboardTheme
@@ -16,10 +20,12 @@ class KeyboardLayout(private val theme: KeyboardTheme) {
         ALPHA,
         SYMBOLS,
         SYMBOLS_SHIFT,
-        NUMPAD
+        NUMPAD,
+        CUSTOM_LAYER
     }
 
     var currentMode = Mode.ALPHA
+    var activeCustomLayerId: String? = null
     var isShifted = false
     var isCapsLock = false
     var showNumberRow = false
@@ -57,6 +63,14 @@ class KeyboardLayout(private val theme: KeyboardTheme) {
     val symbolKeys = ArrayList<KeyModel>(40)
     val symbolShiftKeys = ArrayList<KeyModel>(40)
     val numpadKeys = ArrayList<KeyModel>(16)
+    val customLayerKeys = ArrayList<KeyModel>(64)
+
+    private val customLayerRowSizes = ArrayList<Int>(8)
+    private var keymapEnabled: Boolean = true
+    private var lastOverridesJson: String? = null
+    private var lastLayersJson: String? = null
+    private var overridesByToken: Map<String, KeyOverrideSpec> = emptyMap()
+    private var customLayers: List<CustomLayerSpec> = KeymapCodec.defaultLayers()
 
     init {
         buildAlphaKeys()
@@ -114,6 +128,282 @@ class KeyboardLayout(private val theme: KeyboardTheme) {
             "${activeLanguage.spaceLabel} · ${activeLanguage.shortCode}"
         } else {
             activeLanguage.spaceLabel
+        }
+    }
+
+    private fun defaultTokenForKey(key: KeyModel): String {
+        return when (key.type) {
+            KeyModel.TYPE_SHIFT -> "shift"
+            KeyModel.TYPE_DELETE -> "del"
+            KeyModel.TYPE_ENTER -> "enter"
+            KeyModel.TYPE_SPACE -> "space"
+            KeyModel.TYPE_SWITCH_SYMBOLS -> "sym"
+            KeyModel.TYPE_SWITCH_ALPHA -> "abc"
+            KeyModel.TYPE_EMOJI -> "emoji"
+            KeyModel.TYPE_SWITCH_LANG -> "lang"
+            KeyModel.TYPE_SWITCH_NUMPAD -> "numpad"
+            else -> key.label.lowercase()
+        }
+    }
+
+    private fun assignDefaultTokens(keys: List<KeyModel>) {
+        for (i in 0 until keys.size) {
+            val k = keys[i]
+            k.token = defaultTokenForKey(k)
+        }
+    }
+
+    private fun applyOverrideSpec(key: KeyModel, spec: KeyOverrideSpec) {
+        if (spec.label != null) {
+            key.label = spec.label
+        }
+        if (spec.tap != null && spec.tap.kind != KeyActionKind.NONE) {
+            key.customTapKind = spec.tap.kind
+            key.customTapValue = spec.tap.value
+        }
+        if (spec.longPress != null && spec.longPress.kind != KeyActionKind.NONE) {
+            key.customLongKind = spec.longPress.kind
+            key.customLongValue = spec.longPress.value
+        }
+        if (spec.flickUp != null && spec.flickUp.kind != KeyActionKind.NONE) {
+            key.flickUpKind = spec.flickUp.kind
+            key.flickUpValue = spec.flickUp.value
+        }
+        if (spec.flickDown != null && spec.flickDown.kind != KeyActionKind.NONE) {
+            key.flickDownKind = spec.flickDown.kind
+            key.flickDownValue = spec.flickDown.value
+        }
+        if (spec.flickLeft != null && spec.flickLeft.kind != KeyActionKind.NONE) {
+            key.flickLeftKind = spec.flickLeft.kind
+            key.flickLeftValue = spec.flickLeft.value
+        }
+        if (spec.flickRight != null && spec.flickRight.kind != KeyActionKind.NONE) {
+            key.flickRightKind = spec.flickRight.kind
+            key.flickRightValue = spec.flickRight.value
+        }
+        if (spec.doubleTap != null && spec.doubleTap.kind != KeyActionKind.NONE) {
+            key.doubleTapKind = spec.doubleTap.kind
+            key.doubleTapValue = spec.doubleTap.value
+        }
+        if (spec.weight != null) {
+            key.weight = spec.weight.coerceIn(KeymapCodec.MIN_KEY_WEIGHT, KeymapCodec.MAX_KEY_WEIGHT)
+        }
+    }
+
+    private fun applyOverridesToAlphaKeys() {
+        for (i in 0 until alphaKeys.size) {
+            val key = alphaKeys[i]
+            key.resetCustomOverrides()
+            if (keymapEnabled && overridesByToken.isNotEmpty()) {
+                val spec = overridesByToken[key.token]
+                if (spec != null) {
+                    applyOverrideSpec(key, spec)
+                }
+            }
+        }
+    }
+
+    fun getEnabledCustomLayers(): List<CustomLayerSpec> {
+        val out = ArrayList<CustomLayerSpec>(customLayers.size)
+        for (i in 0 until customLayers.size) {
+            val layer = customLayers[i]
+            if (layer.enabled) out.add(layer)
+        }
+        return out
+    }
+
+    fun getActiveCustomLayerName(): String? {
+        if (currentMode != Mode.CUSTOM_LAYER) return null
+        val id = activeCustomLayerId ?: return null
+        for (i in 0 until customLayers.size) {
+            if (customLayers[i].id == id) return customLayers[i].name
+        }
+        return null
+    }
+
+    fun applyKeymapConfig(enabled: Boolean, overridesJson: String, layersJson: String) {
+        val enabledChanged = (keymapEnabled != enabled)
+        val overridesChanged = (lastOverridesJson != overridesJson)
+        val layersChanged = (lastLayersJson != layersJson)
+        if (!enabledChanged && !overridesChanged && !layersChanged) return
+
+        keymapEnabled = enabled
+        if (overridesChanged) {
+            lastOverridesJson = overridesJson
+            val parsed = KeymapCodec.parseOverrides(overridesJson)
+            overridesByToken = if (parsed.isEmpty()) {
+                emptyMap()
+            } else {
+                val map = HashMap<String, KeyOverrideSpec>(parsed.size * 2)
+                for (i in 0 until parsed.size) {
+                    val spec = parsed[i]
+                    map[spec.token] = spec
+                }
+                map
+            }
+        }
+        if (layersChanged) {
+            lastLayersJson = layersJson
+            customLayers = KeymapCodec.parseLayers(layersJson)
+        }
+
+        if (enabledChanged || overridesChanged) {
+            buildAlphaKeys()
+            if (isShifted || isCapsLock) {
+                updateShiftState(isShifted, isCapsLock)
+            }
+        }
+
+        if (currentMode == Mode.CUSTOM_LAYER) {
+            val id = activeCustomLayerId
+            val activeLayer = if (id != null) customLayers.firstOrNull { it.id == id && it.enabled } else null
+            if (activeLayer != null) {
+                buildCustomLayerKeys(activeLayer)
+            } else {
+                currentMode = Mode.ALPHA
+                activeCustomLayerId = null
+                customLayerKeys.clear()
+                customLayerRowSizes.clear()
+            }
+        }
+
+        if (lastWidth > 0 && lastKeyAreaHeight > 0f) {
+            measure(lastWidth, lastTopOffset, lastKeyAreaHeight, lastStartX, lastActiveWidth)
+        }
+    }
+
+    private fun buildCustomLayerKeys(layer: CustomLayerSpec) {
+        customLayerKeys.clear()
+        customLayerRowSizes.clear()
+        for (rIdx in 0 until layer.rows.size) {
+            val row = layer.rows[rIdx]
+            if (row.isEmpty()) continue
+            customLayerRowSizes.add(row.size)
+            for (cIdx in 0 until row.size) {
+                val spec = row[cIdx]
+                val tap = spec.tap
+                var keyType = KeyModel.TYPE_NORMAL
+                var keyCode = 0
+                when (tap.kind) {
+                    KeyActionKind.ACTION -> when (tap.value.uppercase()) {
+                        "DELETE" -> {
+                            keyType = KeyModel.TYPE_DELETE
+                            keyCode = KeyModel.CODE_DELETE
+                        }
+                        "ENTER" -> {
+                            keyType = KeyModel.TYPE_ENTER
+                            keyCode = KeyModel.CODE_ENTER
+                        }
+                        "SPACE" -> {
+                            keyType = KeyModel.TYPE_SPACE
+                            keyCode = KeyModel.CODE_SPACE
+                        }
+                        "SHIFT" -> {
+                            keyType = KeyModel.TYPE_SHIFT
+                            keyCode = KeyModel.CODE_SHIFT
+                        }
+                        "EMOJI" -> {
+                            keyType = KeyModel.TYPE_EMOJI
+                            keyCode = KeyModel.CODE_EMOJI
+                        }
+                        "LANG_SWITCH" -> {
+                            keyType = KeyModel.TYPE_SWITCH_LANG
+                            keyCode = KeyModel.CODE_SWITCH_LANG
+                        }
+                    }
+                    KeyActionKind.SWITCH_LAYER -> {
+                        keyType = KeyModel.TYPE_SWITCH_ALPHA
+                        keyCode = KeyModel.CODE_SWITCH_ALPHA
+                    }
+                    KeyActionKind.TEXT -> {
+                        keyCode = if (tap.value.length == 1) tap.value[0].code else 0
+                    }
+                }
+
+                val km = KeyModel(
+                    code = keyCode,
+                    label = spec.label,
+                    subLabel = null,
+                    type = keyType
+                )
+                km.token = spec.id
+                km.weight = spec.weight.coerceIn(KeymapCodec.MIN_KEY_WEIGHT, KeymapCodec.MAX_KEY_WEIGHT)
+                km.customTapKind = tap.kind
+                km.customTapValue = tap.value
+                if (spec.longPress != null && spec.longPress.kind != KeyActionKind.NONE) {
+                    km.customLongKind = spec.longPress.kind
+                    km.customLongValue = spec.longPress.value
+                }
+                if (spec.flickUp != null && spec.flickUp.kind != KeyActionKind.NONE) {
+                    km.flickUpKind = spec.flickUp.kind
+                    km.flickUpValue = spec.flickUp.value
+                }
+                if (spec.flickDown != null && spec.flickDown.kind != KeyActionKind.NONE) {
+                    km.flickDownKind = spec.flickDown.kind
+                    km.flickDownValue = spec.flickDown.value
+                }
+                if (spec.flickLeft != null && spec.flickLeft.kind != KeyActionKind.NONE) {
+                    km.flickLeftKind = spec.flickLeft.kind
+                    km.flickLeftValue = spec.flickLeft.value
+                }
+                if (spec.flickRight != null && spec.flickRight.kind != KeyActionKind.NONE) {
+                    km.flickRightKind = spec.flickRight.kind
+                    km.flickRightValue = spec.flickRight.value
+                }
+                if (spec.doubleTap != null && spec.doubleTap.kind != KeyActionKind.NONE) {
+                    km.doubleTapKind = spec.doubleTap.kind
+                    km.doubleTapValue = spec.doubleTap.value
+                }
+                customLayerKeys.add(km)
+            }
+        }
+    }
+
+    fun switchToCustomLayer(layerId: String): Boolean {
+        val target = layerId.trim()
+        if (target.isEmpty() || target.equals("alpha", ignoreCase = true) || target.equals("qwerty", ignoreCase = true)) {
+            currentMode = Mode.ALPHA
+            activeCustomLayerId = null
+            return true
+        }
+        val layer = customLayers.firstOrNull { it.id == target } ?: return false
+        buildCustomLayerKeys(layer)
+        currentMode = Mode.CUSTOM_LAYER
+        activeCustomLayerId = layer.id
+        if (lastWidth > 0 && lastKeyAreaHeight > 0f) {
+            measureCustomLayer(
+                lastStartX,
+                lastActiveWidth,
+                lastTopOffset,
+                lastKeyAreaHeight,
+                theme.keyMarginH,
+                theme.keyMarginV
+            )
+        }
+        return true
+    }
+
+    fun cycleCustomLayer(): String? {
+        val enabled = getEnabledCustomLayers()
+        if (enabled.isEmpty()) {
+            currentMode = Mode.ALPHA
+            activeCustomLayerId = null
+            return null
+        }
+        if (currentMode != Mode.CUSTOM_LAYER) {
+            val first = enabled[0]
+            switchToCustomLayer(first.id)
+            return first.name
+        }
+        val idx = enabled.indexOfFirst { it.id == activeCustomLayerId }
+        return if (idx < 0 || idx + 1 >= enabled.size) {
+            currentMode = Mode.ALPHA
+            activeCustomLayerId = null
+            null
+        } else {
+            val next = enabled[idx + 1]
+            switchToCustomLayer(next.id)
+            next.name
         }
     }
 
@@ -188,6 +478,8 @@ class KeyboardLayout(private val theme: KeyboardTheme) {
             alphaKeys.add(KeyModel(code = '.'.code, label = ".", subLabel = "?", type = KeyModel.TYPE_NORMAL))
         }
         alphaKeys.add(KeyModel(code = KeyModel.CODE_ENTER, label = "↵", type = KeyModel.TYPE_ENTER))
+        assignDefaultTokens(alphaKeys)
+        applyOverridesToAlphaKeys()
     }
 
     private fun buildSymbolKeys() {
@@ -211,6 +503,7 @@ class KeyboardLayout(private val theme: KeyboardTheme) {
         symbolKeys.add(KeyModel(code = KeyModel.CODE_SPACE, label = buildSpaceLabel(), type = KeyModel.TYPE_SPACE))
         symbolKeys.add(KeyModel(code = '.'.code, label = ".", type = KeyModel.TYPE_NORMAL))
         symbolKeys.add(KeyModel(code = KeyModel.CODE_ENTER, label = "↵", type = KeyModel.TYPE_ENTER))
+        assignDefaultTokens(symbolKeys)
     }
 
     private fun buildSymbolShiftKeys() {
@@ -234,6 +527,7 @@ class KeyboardLayout(private val theme: KeyboardTheme) {
         symbolShiftKeys.add(KeyModel(code = KeyModel.CODE_SPACE, label = buildSpaceLabel(), type = KeyModel.TYPE_SPACE))
         symbolShiftKeys.add(KeyModel(code = '>'.code, label = ">", type = KeyModel.TYPE_NORMAL))
         symbolShiftKeys.add(KeyModel(code = KeyModel.CODE_ENTER, label = "↵", type = KeyModel.TYPE_ENTER))
+        assignDefaultTokens(symbolShiftKeys)
     }
 
     private fun buildNumpadKeys() {
@@ -257,6 +551,7 @@ class KeyboardLayout(private val theme: KeyboardTheme) {
         numpadKeys.add(KeyModel(code = '0'.code, label = "0", type = KeyModel.TYPE_NORMAL))
         numpadKeys.add(KeyModel(code = '.'.code, label = ".", type = KeyModel.TYPE_NORMAL))
         numpadKeys.add(KeyModel(code = KeyModel.CODE_ENTER, label = "↵", type = KeyModel.TYPE_ENTER))
+        assignDefaultTokens(numpadKeys)
     }
 
     fun getActiveKeys(): List<KeyModel> {
@@ -265,6 +560,7 @@ class KeyboardLayout(private val theme: KeyboardTheme) {
             Mode.SYMBOLS -> symbolKeys
             Mode.SYMBOLS_SHIFT -> symbolShiftKeys
             Mode.NUMPAD -> numpadKeys
+            Mode.CUSTOM_LAYER -> customLayerKeys
         }
     }
 
@@ -294,6 +590,64 @@ class KeyboardLayout(private val theme: KeyboardTheme) {
         measureSymbols(startX, safeActiveW, topOffset, rowHeight4, mh, mv)
         measureSymbolShift(startX, safeActiveW, topOffset, rowHeight4, mh, mv)
         measureNumpad(startX, safeActiveW, topOffset, rowHeight4, mh, mv)
+        if (customLayerKeys.isNotEmpty()) {
+            measureCustomLayer(startX, safeActiveW, topOffset, keyAreaHeight, mh, mv)
+        }
+    }
+
+    private fun hasCustomWeight(keys: List<KeyModel>, startIdx: Int, count: Int): Boolean {
+        for (i in 0 until count) {
+            if (keys[startIdx + i].weight != 1.0f) return true
+        }
+        return false
+    }
+
+    private fun measureWeightedRow(
+        keys: List<KeyModel>,
+        startIdx: Int,
+        count: Int,
+        rowStartX: Float,
+        rowTotalWidth: Float,
+        y: Float,
+        keyHeight: Float,
+        mh: Float
+    ) {
+        var weightSum = 0f
+        for (i in 0 until count) {
+            weightSum += keys[startIdx + i].weight.coerceIn(KeymapCodec.MIN_KEY_WEIGHT, KeymapCodec.MAX_KEY_WEIGHT)
+        }
+        val safeSum = if (weightSum > 0f) weightSum else count.toFloat()
+        val availW = (rowTotalWidth - mh * (count * 2f)).coerceAtLeast(1f)
+        var x = rowStartX + mh
+        for (i in 0 until count) {
+            val k = keys[startIdx + i]
+            val w = k.weight.coerceIn(KeymapCodec.MIN_KEY_WEIGHT, KeymapCodec.MAX_KEY_WEIGHT)
+            val kw = availW * (w / safeSum)
+            k.bounds.set(x, y, x + kw, y + keyHeight)
+            x += kw + mh * 2f
+        }
+    }
+
+    private fun measureCustomLayer(
+        startX: Float,
+        width: Int,
+        topOffset: Float,
+        keyAreaHeight: Float,
+        mh: Float,
+        mv: Float
+    ) {
+        val rowCount = customLayerRowSizes.size
+        if (rowCount <= 0 || customLayerKeys.isEmpty()) return
+        val rowHeight = keyAreaHeight / rowCount.toFloat()
+        val keyH = (rowHeight - mv * 2f).coerceAtLeast(1f)
+        var idx = 0
+        for (r in 0 until rowCount) {
+            val count = customLayerRowSizes[r]
+            if (idx + count > customLayerKeys.size) break
+            val y = topOffset + r * rowHeight + mv
+            measureWeightedRow(customLayerKeys, idx, count, startX, width.toFloat(), y, keyH, mh)
+            idx += count
+        }
     }
 
     private fun measureAlpha(
@@ -309,14 +663,21 @@ class KeyboardLayout(private val theme: KeyboardTheme) {
         var idx = 0
         var curRow = 0
 
+        val keyH = rowHeight - mv * 2
+
         // Optional number row (10 keys)
         if (showNumberRow) {
-            val kwNum = (width - mh * 20) / 10f
-            var x = startX + mh
             val y = topOffset + curRow * rowHeight + mv
-            for (i in 0 until 10) {
-                alphaKeys[idx++].bounds.set(x, y, x + kwNum, y + rowHeight - mv * 2)
-                x += kwNum + mh * 2
+            if (hasCustomWeight(alphaKeys, idx, 10)) {
+                measureWeightedRow(alphaKeys, idx, 10, startX, width.toFloat(), y, keyH, mh)
+                idx += 10
+            } else {
+                val kwNum = (width - mh * 20) / 10f
+                var x = startX + mh
+                for (i in 0 until 10) {
+                    alphaKeys[idx++].bounds.set(x, y, x + kwNum, y + keyH)
+                    x += kwNum + mh * 2
+                }
             }
             curRow++
         }
@@ -325,9 +686,14 @@ class KeyboardLayout(private val theme: KeyboardTheme) {
         val kw0 = (width - mh * (r0Count * 2)) / r0Count.toFloat()
         var x = startX + mh
         var y = topOffset + curRow * rowHeight + mv
-        for (i in 0 until r0Count) {
-            alphaKeys[idx++].bounds.set(x, y, x + kw0, y + rowHeight - mv * 2)
-            x += kw0 + mh * 2
+        if (hasCustomWeight(alphaKeys, idx, r0Count)) {
+            measureWeightedRow(alphaKeys, idx, r0Count, startX, width.toFloat(), y, keyH, mh)
+            idx += r0Count
+        } else {
+            for (i in 0 until r0Count) {
+                alphaKeys[idx++].bounds.set(x, y, x + kw0, y + keyH)
+                x += kw0 + mh * 2
+            }
         }
         curRow++
 
@@ -335,11 +701,16 @@ class KeyboardLayout(private val theme: KeyboardTheme) {
         val kw1 = if (r1Count <= r0Count) kw0 else (width - mh * (r1Count * 2)) / r1Count.toFloat()
         val row1TotalW = kw1 * r1Count + mh * (r1Count * 2)
         val offsetR1 = ((width - row1TotalW) / 2f).coerceAtLeast(0f)
-        x = startX + offsetR1 + mh
         y = topOffset + curRow * rowHeight + mv
-        for (i in 0 until r1Count) {
-            alphaKeys[idx++].bounds.set(x, y, x + kw1, y + rowHeight - mv * 2)
-            x += kw1 + mh * 2
+        if (hasCustomWeight(alphaKeys, idx, r1Count)) {
+            measureWeightedRow(alphaKeys, idx, r1Count, startX + offsetR1, row1TotalW, y, keyH, mh)
+            idx += r1Count
+        } else {
+            x = startX + offsetR1 + mh
+            for (i in 0 until r1Count) {
+                alphaKeys[idx++].bounds.set(x, y, x + kw1, y + keyH)
+                x += kw1 + mh * 2
+            }
         }
         curRow++
 
@@ -349,14 +720,34 @@ class KeyboardLayout(private val theme: KeyboardTheme) {
         val totalColsR2 = r2LetterCount + 2
         val middleW = (width - specialW * 2 - mh * (totalColsR2 * 2)) / r2LetterCount.toFloat()
         y = topOffset + curRow * rowHeight + mv
-        x = startX + mh
-        alphaKeys[idx++].bounds.set(x, y, x + specialW, y + rowHeight - mv * 2) // Shift
-        x += specialW + mh * 2
-        for (i in 0 until r2LetterCount) {
-            alphaKeys[idx++].bounds.set(x, y, x + middleW, y + rowHeight - mv * 2)
-            x += middleW + mh * 2
+        if (hasCustomWeight(alphaKeys, idx, totalColsR2)) {
+            val availR2 = (width - mh * (totalColsR2 * 2f)).coerceAtLeast(1f)
+            var sumR2 = 0f
+            for (i in 0 until totalColsR2) {
+                val baseW = if (i == 0 || i == totalColsR2 - 1) specialW else middleW
+                val w = alphaKeys[idx + i].weight.coerceIn(KeymapCodec.MIN_KEY_WEIGHT, KeymapCodec.MAX_KEY_WEIGHT)
+                sumR2 += baseW * w
+            }
+            val safeSumR2 = if (sumR2 > 0f) sumR2 else 1f
+            x = startX + mh
+            for (i in 0 until totalColsR2) {
+                val baseW = if (i == 0 || i == totalColsR2 - 1) specialW else middleW
+                val k = alphaKeys[idx++]
+                val w = k.weight.coerceIn(KeymapCodec.MIN_KEY_WEIGHT, KeymapCodec.MAX_KEY_WEIGHT)
+                val kw = availR2 * ((baseW * w) / safeSumR2)
+                k.bounds.set(x, y, x + kw, y + keyH)
+                x += kw + mh * 2f
+            }
+        } else {
+            x = startX + mh
+            alphaKeys[idx++].bounds.set(x, y, x + specialW, y + keyH) // Shift
+            x += specialW + mh * 2
+            for (i in 0 until r2LetterCount) {
+                alphaKeys[idx++].bounds.set(x, y, x + middleW, y + keyH)
+                x += middleW + mh * 2
+            }
+            alphaKeys[idx++].bounds.set(x, y, x + specialW, y + keyH) // Del
         }
-        alphaKeys[idx++].bounds.set(x, y, x + specialW, y + rowHeight - mv * 2) // Del
         curRow++
 
         // Row 3 (100% dynamic): ?123, [optional Emoji], [optional ,], Space (fills remaining width), [optional .], Enter
@@ -384,24 +775,57 @@ class KeyboardLayout(private val theme: KeyboardTheme) {
             width - (fixedW + mh * (row3KeyCount * 2f))
         ).coerceAtLeast(kw10 * 2f)
 
-        x = startX + mh
-        alphaKeys[idx++].bounds.set(x, y, x + sideKeyW, y + rowHeight - mv * 2) // ?123
-        x += sideKeyW + mh * 2
-        if (showEmojiKey) {
-            alphaKeys[idx++].bounds.set(x, y, x + emojiKeyW, y + rowHeight - mv * 2) // Emoji
-            x += emojiKeyW + mh * 2
+        if (hasCustomWeight(alphaKeys, idx, row3KeyCount)) {
+            val availR3 = (width - mh * (row3KeyCount * 2f)).coerceAtLeast(1f)
+            var sumR3 = 0f
+            for (i in 0 until row3KeyCount) {
+                val k = alphaKeys[idx + i]
+                val baseW = when (k.type) {
+                    KeyModel.TYPE_SWITCH_SYMBOLS -> sideKeyW
+                    KeyModel.TYPE_EMOJI -> emojiKeyW
+                    KeyModel.TYPE_SPACE -> spaceW
+                    KeyModel.TYPE_ENTER -> enterW
+                    else -> punctW
+                }
+                val w = k.weight.coerceIn(KeymapCodec.MIN_KEY_WEIGHT, KeymapCodec.MAX_KEY_WEIGHT)
+                sumR3 += baseW * w
+            }
+            val safeSumR3 = if (sumR3 > 0f) sumR3 else 1f
+            x = startX + mh
+            for (i in 0 until row3KeyCount) {
+                val k = alphaKeys[idx++]
+                val baseW = when (k.type) {
+                    KeyModel.TYPE_SWITCH_SYMBOLS -> sideKeyW
+                    KeyModel.TYPE_EMOJI -> emojiKeyW
+                    KeyModel.TYPE_SPACE -> spaceW
+                    KeyModel.TYPE_ENTER -> enterW
+                    else -> punctW
+                }
+                val w = k.weight.coerceIn(KeymapCodec.MIN_KEY_WEIGHT, KeymapCodec.MAX_KEY_WEIGHT)
+                val kw = availR3 * ((baseW * w) / safeSumR3)
+                k.bounds.set(x, y, x + kw, y + keyH)
+                x += kw + mh * 2f
+            }
+        } else {
+            x = startX + mh
+            alphaKeys[idx++].bounds.set(x, y, x + sideKeyW, y + keyH) // ?123
+            x += sideKeyW + mh * 2
+            if (showEmojiKey) {
+                alphaKeys[idx++].bounds.set(x, y, x + emojiKeyW, y + keyH) // Emoji
+                x += emojiKeyW + mh * 2
+            }
+            if (showCommaKey) {
+                alphaKeys[idx++].bounds.set(x, y, x + punctW, y + keyH) // ,
+                x += punctW + mh * 2
+            }
+            alphaKeys[idx++].bounds.set(x, y, x + spaceW, y + keyH) // Space
+            x += spaceW + mh * 2
+            if (showPeriodKey) {
+                alphaKeys[idx++].bounds.set(x, y, x + punctW, y + keyH) // .
+                x += punctW + mh * 2
+            }
+            alphaKeys[idx].bounds.set(x, y, x + enterW, y + keyH) // Enter
         }
-        if (showCommaKey) {
-            alphaKeys[idx++].bounds.set(x, y, x + punctW, y + rowHeight - mv * 2) // ,
-            x += punctW + mh * 2
-        }
-        alphaKeys[idx++].bounds.set(x, y, x + spaceW, y + rowHeight - mv * 2) // Space
-        x += spaceW + mh * 2
-        if (showPeriodKey) {
-            alphaKeys[idx++].bounds.set(x, y, x + punctW, y + rowHeight - mv * 2) // .
-            x += punctW + mh * 2
-        }
-        alphaKeys[idx].bounds.set(x, y, x + enterW, y + rowHeight - mv * 2) // Enter
     }
 
     private fun measureSymbols(
@@ -633,14 +1057,18 @@ class KeyboardLayout(private val theme: KeyboardTheme) {
 
         var idx = numberRowCount
         for (i in 0 until r0Count) {
-            alphaKeys[idx++].label = if (uppercase) {
+            val k = alphaKeys[idx++]
+            if (keymapEnabled && overridesByToken[k.token]?.label != null) continue
+            k.label = if (uppercase) {
                 shiftedRows?.get(0)?.get(i) ?: rows[0][i].uppercase()
             } else {
                 rows[0][i]
             }
         }
         for (i in 0 until r1Count) {
-            alphaKeys[idx++].label = if (uppercase) {
+            val k = alphaKeys[idx++]
+            if (keymapEnabled && overridesByToken[k.token]?.label != null) continue
+            k.label = if (uppercase) {
                 shiftedRows?.get(1)?.get(i) ?: rows[1][i].uppercase()
             } else {
                 rows[1][i]
@@ -648,7 +1076,9 @@ class KeyboardLayout(private val theme: KeyboardTheme) {
         }
         idx++ // skip Shift key
         for (i in 0 until r2LetterCount) {
-            alphaKeys[idx++].label = if (uppercase) {
+            val k = alphaKeys[idx++]
+            if (keymapEnabled && overridesByToken[k.token]?.label != null) continue
+            k.label = if (uppercase) {
                 shiftedRows?.get(2)?.get(i) ?: rows[2][i].uppercase()
             } else {
                 rows[2][i]

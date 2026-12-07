@@ -30,8 +30,31 @@ object ChangelogData {
 
     val RELEASES: List<ReleaseNote> = listOf(
         ReleaseNote(
-            version = "1.8.0",
+            version = "1.8.2",
             tag = "Latest",
+            date = "Dec 2026",
+            headline = "Visual Keymap Studio, 4-Way Key Flick & Coding / Numpad Layers",
+            changes = listOf(
+                ChangeItem(
+                    ChangeType.NEW,
+                    "Visual Tap-to-Edit Keymap Studio — Tap any key on a live 60fps preview to customize its label, Tap, Long-Press, Double-Tap, 4-Way Flick (Up/Down/Left/Right), and width weight (0.6x–3.0x) with 22 built-in system actions (Tab, Esc, Copy/Paste/Cut/Select All, Undo/Redo, Cursor arrows, Switch Layer, and more)."
+                ),
+                ChangeItem(
+                    ChangeType.NEW,
+                    "Built-in Coding & Numpad Layers + Custom Layers — Switch instantly into a 4-row Coding Layer ({}[]()<> => != && || Tab Esc arrows) or Numpad Layer, or create/clone your own custom layers — all compiled into zero-allocation KeyModel arrays."
+                ),
+                ChangeItem(
+                    ChangeType.NEW,
+                    "Top Bar Layers Switcher & 4-Way Key Flick — Added a 9th pure-vector Layers button to Customize Top Bar to cycle QWERTY, Coding, Numpad, and custom layers in 1 tap, plus configurable flick distance (18–48dp) and subtle flick-up hints."
+                ),
+                ChangeItem(
+                    ChangeType.IMPROVED,
+                    "Per-Key / Per-Layer / All Reset & .tlprofile Sync — Reset individual keys, single layers, or all keymaps (SECTION_KEYMAP) back to defaults, and export/import full keymaps and custom layers inside .tlprofile bundles."
+                )
+            )
+        ),
+        ReleaseNote(
+            version = "1.8.0",
             date = "Dec 2026",
             headline = "100% Freedom Update: Images & Fonts, 45+ CSS, Sound Studio, Snippets & Custom Toolbar",
             changes = listOf(

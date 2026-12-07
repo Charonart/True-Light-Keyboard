@@ -28,7 +28,7 @@ import com.truelight.ime.config.RemotePrefsClient
  *
  * Features:
  *  - Live visual preview bar at the top showing active buttons in exact order
- *  - All 8 tools with show/hide Switch (min 2 enabled) and Up/Down reorder buttons
+ *  - All 9 tools with show/hide Switch (min 2 enabled) and Up/Down reorder buttons
  *  - Reset button calling remotePrefs.resetSection(KeyboardPrefs.SECTION_TOOLBAR) + Save button
  */
 object ToolbarOrderDialog {
@@ -53,6 +53,7 @@ object ToolbarOrderDialog {
         ToolSpec("cursor", "Cursor Pad", "Cursor", "Inline cursor & selection controls"),
         ToolSpec("undo", "Undo", "Undo", "Undo last edit or auto-correct"),
         ToolSpec("incognito", "Incognito", "Private", "Pause learning & clipboard capture"),
+        ToolSpec("layers", "Layers", "Layers", "Cycle Coding, Numpad & custom layers"),
         ToolSpec("settings", "Settings", "Prefs", "Open True Light settings")
     )
 
@@ -311,7 +312,7 @@ object ToolbarOrderDialog {
         previewCard.addView(previewWrapper)
         root.addView(previewCard)
 
-        // Scrollable list of all 8 tools
+        // Scrollable list of all 9 tools
         val scroll = NestedScrollView(activity).apply {
             isFillViewport = true
             layoutParams = LinearLayout.LayoutParams(

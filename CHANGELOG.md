@@ -4,6 +4,18 @@ All notable changes to **True Light Keyboard** are documented in this file.
 
 ---
 
+## [1.8.2] — 2026-12-07
+
+### New
+- **Visual Tap-to-Edit Keymap Studio**: Full-screen Material 3 editor inside **Settings → Typing → Keymap & Custom Layers** with a pinned 60fps interactive keyboard preview—tap any key to customize its **Label**, **Tap**, **Long-Press**, **Double-Tap**, **4-Way Flick Compass (`↑ ↓ ← →`)**, and **Width weight (`0.6x–3.0x`)** using custom text, 22 built-in system actions (`Tab`, `Esc`, `Copy`, `Paste`, `Cut`, `Select All`, `Undo`, `Redo`, `Cursor ←↑↓→`, `Home/End`, etc.), or `Switch Layer`.
+- **Built-in Coding & Numpad Layers + Custom Layers**: Ready-to-use 4-row **Coding Layer** (`Esc`, `Tab`, `{}[]()<>`, `= != == => && ||`, arrows) and **Numpad Layer**, plus `+ New Layer` creation/cloning—compiled into flat preallocated `KeyModel` arrays (`0` allocations in `onDraw`).
+- **9th Top Bar Tool (`Layers`) & 4-Way Flick Engine**: Added a pure-Canvas vector **Layers** button to **Customize Top Bar** for 1-tap cycling (`QWERTY ↔ Coding ↔ Numpad ↔ Custom`), configurable flick distance (`18–48dp`), and zero-allocation flick-up keycap hints.
+
+### Improved
+- **Granular Keymap Reset & `.tlprofile` Sync**: Reset individual keys, single layers, or all keymaps (`SECTION_KEYMAP`) to defaults, with full keymap and custom-layer support inside `.tlprofile` Export/Import bundles.
+
+---
+
 ## [1.8.0] — 2026-12-07
 
 ### New

@@ -134,6 +134,7 @@ class KeyboardPrefs(context: Context) {
         const val SECTION_ANIMATION = "animation"
         const val SECTION_FEEDBACK = "feedback"
         const val SECTION_CLIPBOARD = "clipboard"
+        const val SECTION_KEYMAP = "keymap"
         const val SECTION_ALL = "all"
 
         const val KEY_BG_IMAGE_ENABLED = "bg_image_enabled"
@@ -201,6 +202,20 @@ class KeyboardPrefs(context: Context) {
         const val DEFAULT_GESTURE_SPACE_SWIPE = GESTURE_ACTION_CURSOR
         const val DEFAULT_GESTURE_SWIPE_UP = GESTURE_ACTION_NONE
         const val DEFAULT_GESTURE_SWIPE_DOWN = GESTURE_ACTION_NONE
+
+        const val KEY_KEYMAP_ENABLED = "keymap_enabled"
+        const val DEFAULT_KEYMAP_ENABLED = true
+        const val KEY_KEYMAP_OVERRIDES_JSON = "keymap_overrides_json"
+        const val DEFAULT_KEYMAP_OVERRIDES_JSON = ""
+        const val KEY_CUSTOM_LAYERS_JSON = "custom_layers_json"
+        const val DEFAULT_CUSTOM_LAYERS_JSON = ""
+        const val KEY_FLICK_ENABLED = "flick_enabled"
+        const val DEFAULT_FLICK_ENABLED = true
+        const val KEY_FLICK_THRESHOLD_DP = "flick_threshold_dp"
+        const val MIN_FLICK_THRESHOLD_DP = 18
+        const val MAX_FLICK_THRESHOLD_DP = 48
+        const val DEFAULT_FLICK_THRESHOLD_DP = 26
+        const val KEY_KEYMAP_REVISION = "keymap_revision"
     }
 
     private val appContext: Context = context.applicationContext
@@ -648,6 +663,37 @@ class KeyboardPrefs(context: Context) {
             .putInt(KEY_HAPTIC_DURATION_MS, value.coerceIn(MIN_HAPTIC_DURATION_MS, MAX_HAPTIC_DURATION_MS))
             .apply()
 
+    var keymapEnabled: Boolean
+        get() = prefs.getBoolean(KEY_KEYMAP_ENABLED, DEFAULT_KEYMAP_ENABLED)
+        set(value) = prefs.edit().putBoolean(KEY_KEYMAP_ENABLED, value).apply()
+
+    var keymapOverridesJson: String
+        get() = prefs.getString(KEY_KEYMAP_OVERRIDES_JSON, DEFAULT_KEYMAP_OVERRIDES_JSON) ?: DEFAULT_KEYMAP_OVERRIDES_JSON
+        set(value) = prefs.edit().putString(KEY_KEYMAP_OVERRIDES_JSON, value).apply()
+
+    var customLayersJson: String
+        get() = prefs.getString(KEY_CUSTOM_LAYERS_JSON, DEFAULT_CUSTOM_LAYERS_JSON) ?: DEFAULT_CUSTOM_LAYERS_JSON
+        set(value) = prefs.edit().putString(KEY_CUSTOM_LAYERS_JSON, value).apply()
+
+    var flickEnabled: Boolean
+        get() = prefs.getBoolean(KEY_FLICK_ENABLED, DEFAULT_FLICK_ENABLED)
+        set(value) = prefs.edit().putBoolean(KEY_FLICK_ENABLED, value).apply()
+
+    var flickThresholdDp: Int
+        get() = prefs.getInt(KEY_FLICK_THRESHOLD_DP, DEFAULT_FLICK_THRESHOLD_DP)
+            .coerceIn(MIN_FLICK_THRESHOLD_DP, MAX_FLICK_THRESHOLD_DP)
+        set(value) = prefs.edit()
+            .putInt(KEY_FLICK_THRESHOLD_DP, value.coerceIn(MIN_FLICK_THRESHOLD_DP, MAX_FLICK_THRESHOLD_DP))
+            .apply()
+
+    var keymapRevision: Int
+        get() = prefs.getInt(KEY_KEYMAP_REVISION, 0)
+        set(value) = prefs.edit().putInt(KEY_KEYMAP_REVISION, value).apply()
+
+    fun bumpKeymapRevision() {
+        keymapRevision = keymapRevision + 1
+    }
+
     fun resetSection(section: String) {
         when (section) {
             SECTION_TYPING -> prefs.edit()
@@ -758,6 +804,17 @@ class KeyboardPrefs(context: Context) {
                 .putBoolean(KEY_AGGRESSIVE_STANDBY_TRIM, true)
                 .apply()
 
+            SECTION_KEYMAP -> {
+                prefs.edit()
+                    .putBoolean(KEY_KEYMAP_ENABLED, DEFAULT_KEYMAP_ENABLED)
+                    .putString(KEY_KEYMAP_OVERRIDES_JSON, DEFAULT_KEYMAP_OVERRIDES_JSON)
+                    .putString(KEY_CUSTOM_LAYERS_JSON, DEFAULT_CUSTOM_LAYERS_JSON)
+                    .putBoolean(KEY_FLICK_ENABLED, DEFAULT_FLICK_ENABLED)
+                    .putInt(KEY_FLICK_THRESHOLD_DP, DEFAULT_FLICK_THRESHOLD_DP)
+                    .apply()
+                bumpKeymapRevision()
+            }
+
             SECTION_ALL -> {
                 resetSection(SECTION_TYPING)
                 resetSection(SECTION_GESTURES)
@@ -769,6 +826,7 @@ class KeyboardPrefs(context: Context) {
                 resetSection(SECTION_ANIMATION)
                 resetSection(SECTION_FEEDBACK)
                 resetSection(SECTION_CLIPBOARD)
+                resetSection(SECTION_KEYMAP)
             }
         }
     }

@@ -20,6 +20,7 @@ object ProfileBundleCodec {
     private const val KEY_ANIMATION = "animation"
     private const val KEY_FEEDBACK = "feedback"
     private const val KEY_CLIPBOARD = "clipboard"
+    private const val KEY_KEYMAP = "keymap"
 
     fun export(prefs: KeyboardPrefs): String {
         val root = JSONObject()
@@ -115,6 +116,15 @@ object ProfileBundleCodec {
             put(KeyboardPrefs.KEY_AGGRESSIVE_STANDBY_TRIM, prefs.aggressiveStandbyTrimEnabled)
         }
         root.put(KEY_CLIPBOARD, clipboard)
+
+        val keymap = JSONObject().apply {
+            put(KeyboardPrefs.KEY_KEYMAP_ENABLED, prefs.keymapEnabled)
+            put(KeyboardPrefs.KEY_KEYMAP_OVERRIDES_JSON, prefs.keymapOverridesJson)
+            put(KeyboardPrefs.KEY_CUSTOM_LAYERS_JSON, prefs.customLayersJson)
+            put(KeyboardPrefs.KEY_FLICK_ENABLED, prefs.flickEnabled)
+            put(KeyboardPrefs.KEY_FLICK_THRESHOLD_DP, prefs.flickThresholdDp)
+        }
+        root.put(KEY_KEYMAP, keymap)
 
         return root.toString(2)
     }
@@ -384,6 +394,50 @@ object ProfileBundleCodec {
                 if (obj.has(KeyboardPrefs.KEY_AGGRESSIVE_STANDBY_TRIM)) {
                     prefs.aggressiveStandbyTrimEnabled = obj.optBoolean(KeyboardPrefs.KEY_AGGRESSIVE_STANDBY_TRIM, true)
                 }
+            }
+
+            root.optJSONObject(KEY_KEYMAP)?.let { obj ->
+                if (obj.has(KeyboardPrefs.KEY_KEYMAP_ENABLED)) {
+                    prefs.keymapEnabled = obj.optBoolean(
+                        KeyboardPrefs.KEY_KEYMAP_ENABLED,
+                        KeyboardPrefs.DEFAULT_KEYMAP_ENABLED
+                    )
+                }
+                if (obj.has(KeyboardPrefs.KEY_KEYMAP_OVERRIDES_JSON)) {
+                    val rawOverrides = obj.optString(
+                        KeyboardPrefs.KEY_KEYMAP_OVERRIDES_JSON,
+                        KeyboardPrefs.DEFAULT_KEYMAP_OVERRIDES_JSON
+                    )
+                    prefs.keymapOverridesJson = if (rawOverrides.isBlank()) {
+                        ""
+                    } else {
+                        KeymapCodec.serializeOverrides(KeymapCodec.parseOverrides(rawOverrides))
+                    }
+                }
+                if (obj.has(KeyboardPrefs.KEY_CUSTOM_LAYERS_JSON)) {
+                    val rawLayers = obj.optString(
+                        KeyboardPrefs.KEY_CUSTOM_LAYERS_JSON,
+                        KeyboardPrefs.DEFAULT_CUSTOM_LAYERS_JSON
+                    )
+                    prefs.customLayersJson = if (rawLayers.isBlank()) {
+                        ""
+                    } else {
+                        KeymapCodec.serializeLayers(KeymapCodec.parseLayers(rawLayers))
+                    }
+                }
+                if (obj.has(KeyboardPrefs.KEY_FLICK_ENABLED)) {
+                    prefs.flickEnabled = obj.optBoolean(
+                        KeyboardPrefs.KEY_FLICK_ENABLED,
+                        KeyboardPrefs.DEFAULT_FLICK_ENABLED
+                    )
+                }
+                if (obj.has(KeyboardPrefs.KEY_FLICK_THRESHOLD_DP)) {
+                    prefs.flickThresholdDp = obj.optInt(
+                        KeyboardPrefs.KEY_FLICK_THRESHOLD_DP,
+                        KeyboardPrefs.DEFAULT_FLICK_THRESHOLD_DP
+                    )
+                }
+                prefs.bumpKeymapRevision()
             }
 
             true

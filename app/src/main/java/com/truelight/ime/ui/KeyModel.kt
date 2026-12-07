@@ -37,6 +37,45 @@ class KeyModel(
     val bounds = RectF()
     var isPressed = false
 
+    var token: String = ""
+    var weight: Float = 1.0f
+    var customTapKind: Int = 0
+    var customTapValue: String? = null
+    var customLongKind: Int = 0
+    var customLongValue: String? = null
+    var flickUpKind: Int = 0
+    var flickUpValue: String? = null
+    var flickDownKind: Int = 0
+    var flickDownValue: String? = null
+    var flickLeftKind: Int = 0
+    var flickLeftValue: String? = null
+    var flickRightKind: Int = 0
+    var flickRightValue: String? = null
+    var doubleTapKind: Int = 0
+    var doubleTapValue: String? = null
+
+    fun hasAnyFlick(): Boolean = flickUpKind != 0 || flickDownKind != 0 || flickLeftKind != 0 || flickRightKind != 0
+
+    fun hasDoubleTap(): Boolean = doubleTapKind != 0
+
+    fun resetCustomOverrides() {
+        weight = 1.0f
+        customTapKind = 0
+        customTapValue = null
+        customLongKind = 0
+        customLongValue = null
+        flickUpKind = 0
+        flickUpValue = null
+        flickDownKind = 0
+        flickDownValue = null
+        flickLeftKind = 0
+        flickLeftValue = null
+        flickRightKind = 0
+        flickRightValue = null
+        doubleTapKind = 0
+        doubleTapValue = null
+    }
+
     fun contains(x: Float, y: Float): Boolean {
         return bounds.contains(x, y)
     }

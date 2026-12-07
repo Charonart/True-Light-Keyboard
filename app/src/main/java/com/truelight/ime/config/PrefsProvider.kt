@@ -45,6 +45,7 @@ class PrefsProvider : ContentProvider() {
         const val METHOD_IMPORT_PROFILE = "import_profile"
         const val METHOD_BUMP_THEME_ASSETS_REVISION = "bump_theme_assets_revision"
         const val METHOD_BUMP_SOUND_ASSETS_REVISION = "bump_sound_assets_revision"
+        const val METHOD_BUMP_KEYMAP_REVISION = "bump_keymap_revision"
 
         const val KEY_IME_PSS_KB = "ime_pss_kb"
         const val KEY_IME_PRIVATE_DIRTY_KB = "ime_private_dirty_kb"
@@ -145,6 +146,12 @@ class PrefsProvider : ContentProvider() {
                     putInt(KeyboardPrefs.KEY_SOUND_ASSETS_REVISION, prefs.soundAssetsRevision)
                     putBoolean(KeyboardPrefs.KEY_HAPTIC_ON_RELEASE, prefs.hapticOnRelease)
                     putInt(KeyboardPrefs.KEY_HAPTIC_DURATION_MS, prefs.hapticDurationMs)
+                    putBoolean(KeyboardPrefs.KEY_KEYMAP_ENABLED, prefs.keymapEnabled)
+                    putString(KeyboardPrefs.KEY_KEYMAP_OVERRIDES_JSON, prefs.keymapOverridesJson)
+                    putString(KeyboardPrefs.KEY_CUSTOM_LAYERS_JSON, prefs.customLayersJson)
+                    putBoolean(KeyboardPrefs.KEY_FLICK_ENABLED, prefs.flickEnabled)
+                    putInt(KeyboardPrefs.KEY_FLICK_THRESHOLD_DP, prefs.flickThresholdDp)
+                    putInt(KeyboardPrefs.KEY_KEYMAP_REVISION, prefs.keymapRevision)
                     putInt(KeyboardPrefs.KEY_DICT_REVISION, prefs.dictRevision)
                     putInt(KeyboardPrefs.KEY_HISTORY_REVISION, prefs.historyRevision)
                     putInt(KeyboardPrefs.KEY_PACKS_REVISION, prefs.packsRevision)
@@ -201,6 +208,8 @@ class PrefsProvider : ContentProvider() {
                     KeyboardPrefs.KEY_BG_IMAGE_ENABLED -> prefs.bgImageEnabled = value
                     KeyboardPrefs.KEY_SOUND_MODIFIER_OFFSET -> prefs.soundModifierOffset = value
                     KeyboardPrefs.KEY_HAPTIC_ON_RELEASE -> prefs.hapticOnRelease = value
+                    KeyboardPrefs.KEY_KEYMAP_ENABLED -> prefs.keymapEnabled = value
+                    KeyboardPrefs.KEY_FLICK_ENABLED -> prefs.flickEnabled = value
                     else -> prefs.prefs.edit().putBoolean(key, value).apply()
                 }
                 ctx.contentResolver.notifyChange(CONTENT_URI, null)
@@ -246,6 +255,8 @@ class PrefsProvider : ContentProvider() {
                     KeyboardPrefs.KEY_SOUND_PITCH_VARIANCE -> prefs.soundPitchVariance = value
                     KeyboardPrefs.KEY_SOUND_ASSETS_REVISION -> prefs.soundAssetsRevision = value
                     KeyboardPrefs.KEY_HAPTIC_DURATION_MS -> prefs.hapticDurationMs = value
+                    KeyboardPrefs.KEY_FLICK_THRESHOLD_DP -> prefs.flickThresholdDp = value
+                    KeyboardPrefs.KEY_KEYMAP_REVISION -> prefs.keymapRevision = value
                     KeyboardPrefs.KEY_DICT_REVISION -> prefs.dictRevision = value
                     KeyboardPrefs.KEY_HISTORY_REVISION -> prefs.historyRevision = value
                     KeyboardPrefs.KEY_PACKS_REVISION -> prefs.packsRevision = value
@@ -271,6 +282,8 @@ class PrefsProvider : ContentProvider() {
                     KeyboardPrefs.KEY_SNIPPETS_JSON -> prefs.snippetsJson = value
                     KeyboardPrefs.KEY_TOOLBAR_ORDER -> prefs.toolbarOrder = value
                     KeyboardPrefs.KEY_CUSTOM_FONT_NAME -> prefs.customFontName = value
+                    KeyboardPrefs.KEY_KEYMAP_OVERRIDES_JSON -> prefs.keymapOverridesJson = value
+                    KeyboardPrefs.KEY_CUSTOM_LAYERS_JSON -> prefs.customLayersJson = value
                     else -> prefs.prefs.edit().putString(key, value).apply()
                 }
                 ctx.contentResolver.notifyChange(CONTENT_URI, null)
@@ -437,6 +450,13 @@ class PrefsProvider : ContentProvider() {
                 prefs.bumpSoundAssetsRevision()
                 ctx.contentResolver.notifyChange(CONTENT_URI, null)
                 Bundle().apply { putInt(EXTRA_VALUE, prefs.soundAssetsRevision) }
+            }
+
+            METHOD_BUMP_KEYMAP_REVISION -> {
+                val prefs = KeyboardPrefs(ctx)
+                prefs.bumpKeymapRevision()
+                ctx.contentResolver.notifyChange(CONTENT_URI, null)
+                Bundle().apply { putInt(EXTRA_VALUE, prefs.keymapRevision) }
             }
 
             else -> null

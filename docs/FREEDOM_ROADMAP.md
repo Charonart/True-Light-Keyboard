@@ -26,11 +26,11 @@ True Light Keyboard uses a **dual-process Compile-on-Apply architecture** so use
 | + Custom Synth / Custom Audio (4 channels) | `+0.1 – 0.3 MB` | `~8 – 11 MB` | `0 KB` |
 | + Custom Keymap, Flick & Layers | `< +16 KB` | `~8 – 11 MB` | `0 KB` |
 
-## 4. Release Roadmap
+## 4. Release Roadmap (`v1.8.x` = Freedom Series)
 
 | Phase | Target | Focus | Status | Spec |
 | :--- | :--- | :--- | :---: | :--- |
 | **Phase 1 & 2** | `v1.8.0` | **Text, Control, Visual & Audio Freedom**: Per-Section Reset, Text Shortcuts (`{{date}}`/`{{time}}`/`{{clip}}`/`{{cursor}}`), Custom Top Bar (8 tools + Undo/Incognito), Remappable Gestures & Backspace Swipe Undo, `.tlprofile` Export/Import, Keyboard & Per-Group / Per-Key `RGB_565` Images (pre-blur + dim), Custom `.ttf`/`.otf` Font Import, Extended CSS (45+ properties + `key[char]`), Sound Studio (PCM Synth + 4-channel Custom Audio) & Release Haptics | Released (`v1.8.0`) | [V190_VISUAL_AUDIO_SPEC.md](V190_VISUAL_AUDIO_SPEC.md) |
-| **Phase 3** | `v2.0.0` | **Visual Keymap, 4-Way Flick & Custom Layers Studio**: Tap-to-Edit on 60fps keyboard preview (`Tap`, `Long-Press`, `Flick U/D/L/R`, `Double-Tap`, `Weight`, per-key color/image), built-in **Coding Layer** & **Numpad Layer**, user-defined layers | Planned | [V200_KEYMAP_LAYERS_SPEC.md](V200_KEYMAP_LAYERS_SPEC.md) |
-| **Phase 4** | `v2.1.0` | **Contextual Profiles & Power Tools**: Offline Per-App Auto-Switch (`EditorInfo`), Macro Chains, User Dictionary Manager, Custom Kaomoji & Pinned Clipboard Folders | Backlog | — |
-| **Later** | `v2.2.0+` | Split Keyboard & Floating Mode (deferred per user priority) | Deferred | — |
+| **Phase 3** | `v1.8.2` | **Visual Keymap, 4-Way Flick & Custom Layers Studio**: Tap-to-Edit on 60fps keyboard preview (`Tap`, `Long-Press`, `Flick U/D/L/R`, `Double-Tap`, `Weight`, per-key color/image jump), built-in **Coding Layer** (`{}[]()=>!=&&|| Tab Esc`) & **Numpad Layer**, user-defined layers, Top Bar Layer Switcher, Per-Key & Per-Layer Reset | Released (`v1.8.2`) | [V182_KEYMAP_LAYERS_PLAN.md](V182_KEYMAP_LAYERS_PLAN.md) |
+| **Phase 4** | `v1.8.3` | **Contextual Profiles & Power Tools**: Offline Per-App Auto-Switch (`EditorInfo`), Macro Chains, User Dictionary Manager, Custom Kaomoji & Pinned Clipboard Folders | Planned | — |
+| **Later** | `v1.9.0+` | Split Keyboard & Floating Mode (deferred per user priority) | Deferred | — |

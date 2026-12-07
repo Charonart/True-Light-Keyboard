@@ -610,6 +610,54 @@ class RemotePrefsClient(context: Context) {
             value.coerceIn(KeyboardPrefs.MIN_HAPTIC_DURATION_MS, KeyboardPrefs.MAX_HAPTIC_DURATION_MS)
         )
 
+    var keymapEnabled: Boolean
+        get() = getSnapshot()?.getBoolean(
+            KeyboardPrefs.KEY_KEYMAP_ENABLED,
+            KeyboardPrefs.DEFAULT_KEYMAP_ENABLED
+        ) ?: KeyboardPrefs.DEFAULT_KEYMAP_ENABLED
+        set(value) = putBool(KeyboardPrefs.KEY_KEYMAP_ENABLED, value)
+
+    var keymapOverridesJson: String
+        get() = getSnapshot()?.getString(
+            KeyboardPrefs.KEY_KEYMAP_OVERRIDES_JSON,
+            KeyboardPrefs.DEFAULT_KEYMAP_OVERRIDES_JSON
+        ) ?: KeyboardPrefs.DEFAULT_KEYMAP_OVERRIDES_JSON
+        set(value) = putString(KeyboardPrefs.KEY_KEYMAP_OVERRIDES_JSON, value)
+
+    var customLayersJson: String
+        get() = getSnapshot()?.getString(
+            KeyboardPrefs.KEY_CUSTOM_LAYERS_JSON,
+            KeyboardPrefs.DEFAULT_CUSTOM_LAYERS_JSON
+        ) ?: KeyboardPrefs.DEFAULT_CUSTOM_LAYERS_JSON
+        set(value) = putString(KeyboardPrefs.KEY_CUSTOM_LAYERS_JSON, value)
+
+    var flickEnabled: Boolean
+        get() = getSnapshot()?.getBoolean(
+            KeyboardPrefs.KEY_FLICK_ENABLED,
+            KeyboardPrefs.DEFAULT_FLICK_ENABLED
+        ) ?: KeyboardPrefs.DEFAULT_FLICK_ENABLED
+        set(value) = putBool(KeyboardPrefs.KEY_FLICK_ENABLED, value)
+
+    var flickThresholdDp: Int
+        get() = (getSnapshot()?.getInt(
+            KeyboardPrefs.KEY_FLICK_THRESHOLD_DP,
+            KeyboardPrefs.DEFAULT_FLICK_THRESHOLD_DP
+        ) ?: KeyboardPrefs.DEFAULT_FLICK_THRESHOLD_DP)
+            .coerceIn(KeyboardPrefs.MIN_FLICK_THRESHOLD_DP, KeyboardPrefs.MAX_FLICK_THRESHOLD_DP)
+        set(value) = putInt(
+            KeyboardPrefs.KEY_FLICK_THRESHOLD_DP,
+            value.coerceIn(KeyboardPrefs.MIN_FLICK_THRESHOLD_DP, KeyboardPrefs.MAX_FLICK_THRESHOLD_DP)
+        )
+
+    var keymapRevision: Int
+        get() = getSnapshot()?.getInt(KeyboardPrefs.KEY_KEYMAP_REVISION, 0) ?: 0
+        set(value) = putInt(KeyboardPrefs.KEY_KEYMAP_REVISION, value)
+
+    fun bumpKeymapRevision() {
+        invalidateCache()
+        callProvider(PrefsProvider.METHOD_BUMP_KEYMAP_REVISION, null, null)
+    }
+
     fun resetSection(section: String) {
         invalidateCache()
         callProvider(PrefsProvider.METHOD_RESET_SECTION, section, null)

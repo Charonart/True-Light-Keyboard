@@ -49,6 +49,7 @@ import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import com.truelight.ime.R
 import com.truelight.ime.config.KeyboardPrefs
+import com.truelight.ime.config.KeymapCodec
 import com.truelight.ime.config.PrefsProvider
 import com.truelight.ime.config.RemotePrefsClient
 import com.truelight.ime.config.SnippetManager
@@ -158,6 +159,11 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var switchSwipeDeleteWord: MaterialSwitch
     private lateinit var switchSnippetsEnabled: MaterialSwitch
     private lateinit var snippetsCountChip: TextView
+    private lateinit var switchKeymapEnabled: MaterialSwitch
+    private lateinit var keymapSummaryChip: TextView
+    private lateinit var switchFlickEnabled: MaterialSwitch
+    private lateinit var flickThresholdChip: TextView
+    private lateinit var flickThresholdSlider: Slider
     private lateinit var spaceSwipeSegments: Array<TextView>
     private lateinit var swipeUpSegments: Array<TextView>
     private lateinit var swipeDownSegments: Array<TextView>
@@ -1027,6 +1033,7 @@ class SettingsActivity : AppCompatActivity() {
         col.addView(buildLanguagesCard())
         col.addView(buildSuggestionsCard())
         col.addView(buildSnippetsCard())
+        col.addView(buildKeymapCard())
         col.addView(buildGesturesCard())
         return col
     }
@@ -1355,6 +1362,116 @@ class SettingsActivity : AppCompatActivity() {
         body.addView(manageRow)
 
         return card
+    }
+
+    private fun buildKeymapCard(): View {
+        val (card, body) = createCard(
+            title = "Keymap & Custom Layers",
+            subtitle = "Remap keys, 4-way flicks, Coding & Numpad layers",
+            resetSection = KeyboardPrefs.SECTION_KEYMAP,
+            resetLabel = "Keymap & Layers"
+        )
+
+        val enableRow = createSwitchRow(
+            title = "Enable custom keymap & layers",
+            subtitle = "Apply per-key overrides and custom keyboard layers",
+            checked = remotePrefs.keymapEnabled
+        ) {
+            remotePrefs.keymapEnabled = it
+            remotePrefs.bumpKeymapRevision()
+        }
+        switchKeymapEnabled = enableRow.second
+        body.addView(enableRow.first)
+
+        val studioRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(10)
+            }
+        }
+        keymapSummaryChip = createChip(
+            buildKeymapSummaryText(),
+            colPrimaryContainer,
+            colOnPrimaryContainer
+        ).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                marginEnd = dp(10)
+            }
+        }
+        studioRow.addView(keymapSummaryChip)
+        studioRow.addView(createTonalButton("Open Keymap Studio") {
+            KeymapStudioDialog.show(this, remotePrefs) {
+                syncUiFromPrefs()
+            }
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        body.addView(studioRow)
+
+        body.addView(createDivider())
+
+        val flickRow = createSwitchRow(
+            title = "4-Way Key Flick",
+            subtitle = "Flick keys up, down, left, or right for extra actions",
+            checked = remotePrefs.flickEnabled
+        ) { remotePrefs.flickEnabled = it }
+        switchFlickEnabled = flickRow.second
+        body.addView(flickRow.first)
+
+        val flickSliderHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(10), 0, 0)
+        }
+        flickSliderHeader.addView(TextView(this).apply {
+            text = "Flick distance"
+            textSize = 14.5f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextColor(colOnSurface)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        val initThresh = remotePrefs.flickThresholdDp
+            .coerceIn(KeyboardPrefs.MIN_FLICK_THRESHOLD_DP, KeyboardPrefs.MAX_FLICK_THRESHOLD_DP)
+        flickThresholdChip = createChip(
+            "$initThresh dp",
+            colPrimaryContainer,
+            colOnPrimaryContainer
+        )
+        flickSliderHeader.addView(flickThresholdChip)
+        body.addView(flickSliderHeader)
+
+        flickThresholdSlider = Slider(this).apply {
+            valueFrom = KeyboardPrefs.MIN_FLICK_THRESHOLD_DP.toFloat()
+            valueTo = KeyboardPrefs.MAX_FLICK_THRESHOLD_DP.toFloat()
+            stepSize = 1f
+            value = initThresh.toFloat()
+            addOnChangeListener { _, v, fromUser ->
+                val dpVal = v.roundToInt().coerceIn(
+                    KeyboardPrefs.MIN_FLICK_THRESHOLD_DP,
+                    KeyboardPrefs.MAX_FLICK_THRESHOLD_DP
+                )
+                flickThresholdChip.text = "$dpVal dp"
+                if (fromUser && !isSyncingUi) {
+                    remotePrefs.flickThresholdDp = dpVal
+                }
+            }
+        }
+        body.addView(flickThresholdSlider)
+
+        return card
+    }
+
+    private fun buildKeymapSummaryText(): String {
+        val ovCount = KeymapCodec.parseOverrides(remotePrefs.keymapOverridesJson).size
+        val enabledLayers = KeymapCodec.parseLayers(remotePrefs.customLayersJson).count { it.enabled }
+        return "$ovCount keys · $enabledLayers layers"
     }
 
     private fun buildGesturesCard(): View {
@@ -2911,6 +3028,15 @@ class SettingsActivity : AppCompatActivity() {
             switchSwipeDeleteWord.isChecked = remotePrefs.swipeDeleteWordEnabled
             switchSnippetsEnabled.isChecked = remotePrefs.snippetsEnabled
             snippetsCountChip.text = "${SnippetManager.parse(remotePrefs.snippetsJson).size} shortcuts"
+            switchKeymapEnabled.isChecked = remotePrefs.keymapEnabled
+            keymapSummaryChip.text = buildKeymapSummaryText()
+            switchFlickEnabled.isChecked = remotePrefs.flickEnabled
+            val clampedFlick = remotePrefs.flickThresholdDp
+                .coerceIn(KeyboardPrefs.MIN_FLICK_THRESHOLD_DP, KeyboardPrefs.MAX_FLICK_THRESHOLD_DP)
+            flickThresholdChip.text = "$clampedFlick dp"
+            if (flickThresholdSlider.value.roundToInt() != clampedFlick) {
+                flickThresholdSlider.value = clampedFlick.toFloat()
+            }
             updateSpaceSwipeSegments(remotePrefs.gestureSpaceSwipe)
             updateSwipeUpSegments(remotePrefs.gestureSwipeUp)
             updateSwipeDownSegments(remotePrefs.gestureSwipeDown)
