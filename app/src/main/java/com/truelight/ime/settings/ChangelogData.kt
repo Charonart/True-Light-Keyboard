@@ -30,8 +30,35 @@ object ChangelogData {
 
     val RELEASES: List<ReleaseNote> = listOf(
         ReleaseNote(
-            version = "1.7.0",
+            version = "1.8.0",
             tag = "Latest",
+            date = "Dec 2026",
+            headline = "100% Freedom Update: Images & Fonts, 45+ CSS, Sound Studio, Snippets & Custom Toolbar",
+            changes = listOf(
+                ChangeItem(
+                    ChangeType.NEW,
+                    "Images & Custom Fonts in Theme Studio — Set RGB_565 photos for the keyboard backdrop (with live pre-blur 0–25dp and dim 0–90%), per-group keys (Keycap, Special, Space, Enter), or individual keys, plus import any .ttf/.otf font — all recycled on hide for 0 KB standby GPU memory."
+                ),
+                ChangeItem(
+                    ChangeType.NEW,
+                    "Sound Studio & Release Haptics — Program your own zero-asset PCM mechanical switch sound (Pitch, Decay, Click noise, Per-key variance, distinct Space/Enter tone) or import custom .wav/.ogg/.mp3 files for 4 channels with a live 4-key Test Pad, plus Haptic on Release and custom vibration duration (1–40ms)."
+                ),
+                ChangeItem(
+                    ChangeType.NEW,
+                    "Text Shortcuts (Snippets) & Custom Top Bar — Expand shortcuts like ;date, ;time, ;clip, and {{cursor}} on Space/Enter, reorder or toggle all 8 Top Bar tools (adding Undo and session Incognito mode), and remap Space/Vertical gestures with adjustable cursor glide sensitivity."
+                ),
+                ChangeItem(
+                    ChangeType.NEW,
+                    "Extended CSS (45+ Properties) & Per-Key Selectors — Customize enter-bg, shift-active-bg, backspace-bg, number-row-bg, suggest-pill styling, ripple-color, space-label, key-label-case, text-shadow, and per-key blocks like key[enter] { ... }."
+                ),
+                ChangeItem(
+                    ChangeType.IMPROVED,
+                    "Per-Section Reset & Portable .tlprofile Backup — Every settings section now has a dedicated Reset-to-Defaults button, plus 1-tap .tlprofile JSON Export/Import and Reset All in About."
+                )
+            )
+        ),
+        ReleaseNote(
+            version = "1.7.0",
             date = "Dec 2026",
             headline = "Theme & CSS Studio, Quick-Paste Micro-Thumbnails & Custom Animation Engine",
             changes = listOf(

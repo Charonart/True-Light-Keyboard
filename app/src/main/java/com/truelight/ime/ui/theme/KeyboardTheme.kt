@@ -2,6 +2,7 @@ package com.truelight.ime.ui.theme
 
 import android.content.Context
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
@@ -12,6 +13,8 @@ import android.os.Build
 import com.truelight.ime.config.CssGradient
 import com.truelight.ime.config.CssThemeParser
 import com.truelight.ime.config.KeyboardPrefs
+import com.truelight.ime.config.PerKeyCssOverride
+import com.truelight.ime.config.ThemeAssetStore
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
@@ -42,6 +45,16 @@ class KeyboardTheme(val density: Float) {
     var colorStripDivider = 0xFF32353B.toInt()
     var colorPopupBg = 0xFF45484F.toInt()
     var colorPopupText = colorTextPrimary
+    var colorEnterBg = colorAccent
+    var colorEnterText = colorTextOnAccent
+    var colorShiftActiveBg = colorAccent
+    var colorBackspaceBg = colorBgKeySpecial
+    var colorNumberRowBg = colorBgKey
+    var colorSuggestPillBg = 0x263574F0
+    var colorSuggestPillBorder = 0x553574F0
+    var colorSuggestText = colorTextPrimary
+    var colorRipple = colorAccent
+    var colorPopupBorder = colorKeyBorder
 
     // Customizable precision keycap geometry & typography (mutated only on theme/CSS change)
     var keyCornerRadius = 6f * density
@@ -50,9 +63,26 @@ class KeyboardTheme(val density: Float) {
     var keyBorderWidth = maxOf(1f, 0.75f * density)
     var keyShadowHeight = 1.5f * density
     var baseFontSizePx = 20f * density
+    var subtextFontSizePx = 10.5f * density
+    var popupRadiusPx = 10f * density
+    var textShadowPx = 0f
     var keyOpacity = 1f
     var fontWeight = "normal"
     var fontFamily = "sans"
+    var spaceLabelOverride: String? = null
+    var keyLabelCase: String = "auto"
+    var perKeyOverrides: Map<String, PerKeyCssOverride> = emptyMap()
+
+    // Media asset holders (RGB_565 bitmaps loaded lazily on show & recycled on hide)
+    var bgImageBitmap: Bitmap? = null
+    var keyImageBitmap: Bitmap? = null
+    var specialImageBitmap: Bitmap? = null
+    var spaceImageBitmap: Bitmap? = null
+    var enterImageBitmap: Bitmap? = null
+    val perKeyBitmaps: HashMap<String, Bitmap> = HashMap()
+    var bgImageDimAlpha: Int = ((KeyboardPrefs.DEFAULT_BG_IMAGE_DIM / 100f) * 255f).toInt()
+    var keyImageDimAlpha: Int = ((KeyboardPrefs.DEFAULT_KEY_IMAGE_DIM / 100f) * 255f).toInt()
+    var customTypeface: Typeface? = null
 
     // Cached background gradient shader bounds (0 allocations in onDraw)
     private var shaderW = 0f
@@ -82,6 +112,37 @@ class KeyboardTheme(val density: Float) {
 
     val accentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
+    }
+
+    val enterBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+
+    val enterTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        textSize = 20f * density
+        typeface = Typeface.DEFAULT
+    }
+
+    val shiftActivePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+
+    val backspaceBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+
+    val numberRowBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+
+    val suggestPillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+
+    val suggestPillBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = maxOf(1f, 0.85f * density)
     }
 
     val keyBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -215,10 +276,16 @@ class KeyboardTheme(val density: Float) {
         keyBorderWidth = maxOf(1f, 0.75f * density)
         keyShadowHeight = 1.5f * density
         baseFontSizePx = 20f * density
+        subtextFontSizePx = 10.5f * density
+        popupRadiusPx = 10f * density
+        textShadowPx = 0f
         bgGradient = null
         keyOpacity = 1f
         fontWeight = "normal"
         fontFamily = "sans"
+        spaceLabelOverride = null
+        keyLabelCase = "auto"
+        perKeyOverrides = emptyMap()
         shaderDirty = true
 
         val isSystemNight = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
@@ -242,6 +309,16 @@ class KeyboardTheme(val density: Float) {
 
         colorBgSpace = colorBgKey
         colorPopupText = colorTextPrimary
+        colorEnterBg = colorAccent
+        colorEnterText = colorTextOnAccent
+        colorShiftActiveBg = colorAccent
+        colorBackspaceBg = colorBgKeySpecial
+        colorNumberRowBg = colorBgKey
+        colorSuggestPillBg = withAlpha(colorAccent, 0x28)
+        colorSuggestPillBorder = withAlpha(colorAccent, 0x55)
+        colorSuggestText = colorTextPrimary
+        colorRipple = colorAccent
+        colorPopupBorder = colorKeyBorder
 
         if (customCssEnabled && customCss.isNotBlank()) {
             val css = CssThemeParser.parse(customCss)
@@ -255,15 +332,22 @@ class KeyboardTheme(val density: Float) {
             css.keyBg?.let {
                 colorBgKey = it
                 colorBgSpace = it
+                colorNumberRowBg = it
             }
-            css.keySpecialBg?.let { colorBgKeySpecial = it }
+            css.keySpecialBg?.let {
+                colorBgKeySpecial = it
+                colorBackspaceBg = it
+            }
             css.keyPressedBg?.let {
                 colorBgKeyPressed = it
                 colorPopupBg = it
             }
             css.spaceBg?.let { colorBgSpace = it }
             css.popupBg?.let { colorPopupBg = it }
-            css.keyBorder?.let { colorKeyBorder = it }
+            css.keyBorder?.let {
+                colorKeyBorder = it
+                colorPopupBorder = it
+            }
             css.keyBorderWidthDp?.let { keyBorderWidth = (it * density).coerceIn(0f, 6f * density) }
             css.keyRadiusDp?.let { keyCornerRadius = (it * density).coerceIn(0f, 24f * density) }
             css.keyGapHDp?.let { keyMarginH = ((it * 0.5f) * density).coerceIn(0f, 10f * density) }
@@ -274,14 +358,43 @@ class KeyboardTheme(val density: Float) {
             css.textColor?.let {
                 colorTextPrimary = it
                 colorPopupText = it
+                colorSuggestText = it
             }
             css.popupTextColor?.let { colorPopupText = it }
             css.subtextColor?.let { colorTextSecondary = it }
-            css.accent?.let { colorAccent = it }
-            css.textOnAccent?.let { colorTextOnAccent = it }
+            css.accent?.let {
+                colorAccent = it
+                colorEnterBg = it
+                colorShiftActiveBg = it
+                colorRipple = it
+                colorSuggestPillBg = withAlpha(it, 0x28)
+                colorSuggestPillBorder = withAlpha(it, 0x55)
+            }
+            css.textOnAccent?.let {
+                colorTextOnAccent = it
+                colorEnterText = it
+            }
             css.fontSizeSp?.let { baseFontSizePx = (it * density).coerceIn(12f * density, 32f * density) }
             css.fontWeight?.let { fontWeight = it }
             css.fontFamily?.let { fontFamily = it }
+            css.enterBg?.let { colorEnterBg = it }
+            css.enterTextColor?.let { colorEnterText = it }
+            css.shiftActiveBg?.let { colorShiftActiveBg = it }
+            css.backspaceBg?.let { colorBackspaceBg = it }
+            css.numberRowBg?.let { colorNumberRowBg = it }
+            css.suggestPillBg?.let { colorSuggestPillBg = it }
+            css.suggestPillBorder?.let { colorSuggestPillBorder = it }
+            css.suggestTextColor?.let { colorSuggestText = it }
+            css.rippleColor?.let { colorRipple = it }
+            css.popupRadiusDp?.let { popupRadiusPx = (it * density).coerceIn(0f, 24f * density) }
+            css.popupBorder?.let { colorPopupBorder = it }
+            css.subtextSizeSp?.let { subtextFontSizePx = (it * density).coerceIn(7f * density, 16f * density) }
+            css.spaceLabel?.let { spaceLabelOverride = it }
+            css.keyLabelCase?.let { keyLabelCase = it }
+            css.textShadowDp?.let { textShadowPx = (it * density).coerceIn(0f, 4f * density) }
+            if (css.perKeyOverrides.isNotEmpty()) {
+                perKeyOverrides = css.perKeyOverrides
+            }
         }
 
         syncPaints()
@@ -399,6 +512,67 @@ class KeyboardTheme(val density: Float) {
         colorStripDivider = 0xFFCFD6DF.toInt()
     }
 
+    fun loadMediaAssets(
+        context: Context,
+        bgEnabled: Boolean,
+        bgDim: Int,
+        keyDim: Int,
+        customFontName: String
+    ) {
+        recycleMediaAssets()
+        bgImageDimAlpha = ((bgDim.coerceIn(0, 90) / 100f) * 255f).toInt().coerceIn(0, 230)
+        keyImageDimAlpha = ((keyDim.coerceIn(0, 90) / 100f) * 255f).toInt().coerceIn(0, 230)
+
+        if (bgEnabled) {
+            bgImageBitmap = ThemeAssetStore.loadBitmapRgb565(context, ThemeAssetStore.SLOT_BG)
+        }
+        keyImageBitmap = ThemeAssetStore.loadBitmapRgb565(context, ThemeAssetStore.SLOT_KEY)
+        specialImageBitmap = ThemeAssetStore.loadBitmapRgb565(context, ThemeAssetStore.SLOT_SPECIAL)
+        spaceImageBitmap = ThemeAssetStore.loadBitmapRgb565(context, ThemeAssetStore.SLOT_SPACE)
+        enterImageBitmap = ThemeAssetStore.loadBitmapRgb565(context, ThemeAssetStore.SLOT_ENTER)
+
+        val tokens = ThemeAssetStore.listPerKeyImageTokens(context)
+        for (i in 0 until tokens.size) {
+            val token = tokens[i]
+            val bmp = ThemeAssetStore.loadBitmapRgb565(context, ThemeAssetStore.perKeySlot(token))
+            if (bmp != null) {
+                perKeyBitmaps[token] = bmp
+            }
+        }
+
+        customTypeface = if (customFontName.isNotBlank()) {
+            ThemeAssetStore.loadCustomFont(context)
+        } else {
+            null
+        }
+        syncPaints()
+    }
+
+    fun recycleMediaAssets() {
+        bgImageBitmap?.let { if (!it.isRecycled) it.recycle() }
+        bgImageBitmap = null
+        keyImageBitmap?.let { if (!it.isRecycled) it.recycle() }
+        keyImageBitmap = null
+        specialImageBitmap?.let { if (!it.isRecycled) it.recycle() }
+        specialImageBitmap = null
+        spaceImageBitmap?.let { if (!it.isRecycled) it.recycle() }
+        spaceImageBitmap = null
+        enterImageBitmap?.let { if (!it.isRecycled) it.recycle() }
+        enterImageBitmap = null
+        if (perKeyBitmaps.isNotEmpty()) {
+            for (bmp in perKeyBitmaps.values) {
+                if (!bmp.isRecycled) {
+                    bmp.recycle()
+                }
+            }
+            perKeyBitmaps.clear()
+        }
+    }
+
+    private fun withAlpha(color: Int, alpha: Int): Int {
+        return ((alpha and 0xFF) shl 24) or (color and 0x00FFFFFF)
+    }
+
     private fun applyOpacity(color: Int, opacity: Float): Int {
         val baseAlpha = (color ushr 24) and 0xFF
         val scaledAlpha = (baseAlpha * opacity).toInt().coerceIn(0, 255)
@@ -416,12 +590,18 @@ class KeyboardTheme(val density: Float) {
         keySpecialPaint.color = applyOpacity(colorBgKeySpecial, keyOpacity)
         spaceBgPaint.color = applyOpacity(colorBgSpace, keyOpacity)
         accentPaint.color = colorAccent
+        enterBgPaint.color = applyOpacity(colorEnterBg, keyOpacity)
+        shiftActivePaint.color = colorShiftActiveBg
+        backspaceBgPaint.color = applyOpacity(colorBackspaceBg, keyOpacity)
+        numberRowBgPaint.color = applyOpacity(colorNumberRowBg, keyOpacity)
+        suggestPillPaint.color = colorSuggestPillBg
+        suggestPillBorderPaint.color = colorSuggestPillBorder
 
         keyBorderPaint.color = colorKeyBorder
         keyBorderPaint.strokeWidth = keyBorderWidth
         keyShadowPaint.color = colorKeyShadow
 
-        val baseFamily = when (fontFamily) {
+        val baseFamily = customTypeface ?: when (fontFamily) {
             "mono" -> Typeface.MONOSPACE
             "serif" -> Typeface.SERIF
             else -> Typeface.SANS_SERIF
@@ -443,6 +623,11 @@ class KeyboardTheme(val density: Float) {
         textOnAccentPaint.typeface = resolvedTypeface
         textOnAccentPaint.isFakeBoldText = fakeBold
 
+        enterTextPaint.color = colorEnterText
+        enterTextPaint.textSize = baseFontSizePx
+        enterTextPaint.typeface = resolvedTypeface
+        enterTextPaint.isFakeBoldText = fakeBold
+
         textSpecialPaint.color = colorTextPrimary
         textSpecialPaint.textSize = (baseFontSizePx * 0.725f).coerceIn(11f * density, 18f * density)
         textSpecialPaint.typeface = resolvedTypeface
@@ -454,10 +639,25 @@ class KeyboardTheme(val density: Float) {
         textSpacePaint.isFakeBoldText = fakeBold
 
         textSecondaryPaint.color = colorTextSecondary
+        textSecondaryPaint.textSize = subtextFontSizePx
+        textSecondaryPaint.typeface = resolvedTypeface
+
+        if (textShadowPx > 0f) {
+            val shadowColor = 0xAA000000.toInt()
+            textPrimaryPaint.setShadowLayer(textShadowPx, 0f, textShadowPx * 0.45f, shadowColor)
+            textSpecialPaint.setShadowLayer(textShadowPx, 0f, textShadowPx * 0.45f, shadowColor)
+            textSpacePaint.setShadowLayer(textShadowPx, 0f, textShadowPx * 0.45f, shadowColor)
+            enterTextPaint.setShadowLayer(textShadowPx, 0f, textShadowPx * 0.45f, shadowColor)
+        } else {
+            textPrimaryPaint.clearShadowLayer()
+            textSpecialPaint.clearShadowLayer()
+            textSpacePaint.clearShadowLayer()
+            enterTextPaint.clearShadowLayer()
+        }
 
         stripBgPaint.color = colorStripBg
         stripDividerPaint.color = colorStripDivider
-        suggestionTextPaint.color = colorTextPrimary
+        suggestionTextPaint.color = colorSuggestText
         suggestionBoldPaint.color = colorAccent
         clipTextPaint.color = colorTextPrimary
 
@@ -470,8 +670,8 @@ class KeyboardTheme(val density: Float) {
 
         iconPaint.color = colorTextPrimary
         iconSecondaryPaint.color = colorTextSecondary
-        iconOnAccentPaint.color = colorTextOnAccent
+        iconOnAccentPaint.color = colorEnterText
         iconFillPaint.color = colorTextPrimary
-        iconOnAccentFillPaint.color = colorTextOnAccent
+        iconOnAccentFillPaint.color = colorEnterText
     }
 }

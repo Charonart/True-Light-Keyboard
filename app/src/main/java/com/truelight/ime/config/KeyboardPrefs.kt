@@ -123,10 +123,90 @@ class KeyboardPrefs(context: Context) {
         const val DEFAULT_HEIGHT_DP = 230
         const val MIN_HEIGHT_DP = 180
         const val MAX_HEIGHT_DP = 300
+
+        const val SECTION_TYPING = "typing"
+        const val SECTION_GESTURES = "gestures"
+        const val SECTION_TOOLBAR = "toolbar"
+        const val SECTION_SNIPPETS = "snippets"
+        const val SECTION_STYLE = "style"
+        const val SECTION_IMAGES = "images"
+        const val SECTION_FONT = "font"
+        const val SECTION_ANIMATION = "animation"
+        const val SECTION_FEEDBACK = "feedback"
+        const val SECTION_CLIPBOARD = "clipboard"
+        const val SECTION_ALL = "all"
+
+        const val KEY_BG_IMAGE_ENABLED = "bg_image_enabled"
+        const val DEFAULT_BG_IMAGE_ENABLED = false
+        const val KEY_BG_IMAGE_BLUR_DP = "bg_image_blur_dp"
+        const val DEFAULT_BG_IMAGE_BLUR_DP = 0
+        const val KEY_BG_IMAGE_DIM = "bg_image_dim"
+        const val DEFAULT_BG_IMAGE_DIM = 35
+        const val KEY_KEY_IMAGE_DIM = "key_image_dim"
+        const val DEFAULT_KEY_IMAGE_DIM = 25
+        const val KEY_CUSTOM_FONT_NAME = "custom_font_name"
+        const val DEFAULT_CUSTOM_FONT_NAME = ""
+        const val KEY_THEME_ASSETS_REVISION = "theme_assets_revision"
+
+        const val KEY_SOUND_MODE = "sound_mode"
+        const val SOUND_MODE_SYNTH = 0
+        const val SOUND_MODE_CUSTOM = 1
+        const val DEFAULT_SOUND_MODE = SOUND_MODE_SYNTH
+        const val KEY_SOUND_PITCH_HZ = "sound_pitch_hz"
+        const val MIN_SOUND_PITCH_HZ = 80
+        const val MAX_SOUND_PITCH_HZ = 2400
+        const val DEFAULT_SOUND_PITCH_HZ = 420
+        const val KEY_SOUND_DECAY_MS = "sound_decay_ms"
+        const val MIN_SOUND_DECAY_MS = 8
+        const val MAX_SOUND_DECAY_MS = 60
+        const val DEFAULT_SOUND_DECAY_MS = 22
+        const val KEY_SOUND_CLICK_NOISE = "sound_click_noise"
+        const val DEFAULT_SOUND_CLICK_NOISE = 35
+        const val KEY_SOUND_PITCH_VARIANCE = "sound_pitch_variance"
+        const val DEFAULT_SOUND_PITCH_VARIANCE = 6
+        const val KEY_SOUND_MODIFIER_OFFSET = "sound_modifier_offset"
+        const val DEFAULT_SOUND_MODIFIER_OFFSET = true
+        const val KEY_SOUND_ASSETS_REVISION = "sound_assets_revision"
+
+        const val KEY_HAPTIC_ON_RELEASE = "haptic_on_release"
+        const val DEFAULT_HAPTIC_ON_RELEASE = false
+        const val KEY_HAPTIC_DURATION_MS = "haptic_duration_ms"
+        const val MIN_HAPTIC_DURATION_MS = 1
+        const val MAX_HAPTIC_DURATION_MS = 40
+        const val DEFAULT_HAPTIC_DURATION_MS = 12
+
+        const val KEY_SNIPPETS_ENABLED = "snippets_enabled"
+        const val DEFAULT_SNIPPETS_ENABLED = true
+        const val KEY_SNIPPETS_JSON = "snippets_json"
+        const val DEFAULT_SNIPPETS_JSON = """[{"t":";date","v":"{{date:dd/MM/yyyy}}"},{"t":";time","v":"{{time:HH:mm}}"},{"t":";clip","v":"{{clip}}"}]"""
+
+        const val KEY_TOOLBAR_ORDER = "toolbar_order"
+        const val DEFAULT_TOOLBAR_ORDER = "emoji,search,clipboard,onehanded,cursor,settings"
+
+        const val KEY_CURSOR_SENSITIVITY_DP = "cursor_sensitivity_dp"
+        const val MIN_CURSOR_SENSITIVITY_DP = 6
+        const val MAX_CURSOR_SENSITIVITY_DP = 24
+        const val DEFAULT_CURSOR_SENSITIVITY_DP = 12
+
+        const val KEY_GESTURE_SPACE_SWIPE = "gesture_space_swipe"
+        const val KEY_GESTURE_SWIPE_UP = "gesture_swipe_up"
+        const val KEY_GESTURE_SWIPE_DOWN = "gesture_swipe_down"
+        const val GESTURE_ACTION_NONE = 0
+        const val GESTURE_ACTION_CURSOR = 1
+        const val GESTURE_ACTION_SWITCH_LANG = 2
+        const val GESTURE_ACTION_SHIFT = 3
+        const val GESTURE_ACTION_CLIPBOARD = 4
+        const val GESTURE_ACTION_EMOJI = 5
+        const val GESTURE_ACTION_HIDE_KB = 6
+        const val DEFAULT_GESTURE_SPACE_SWIPE = GESTURE_ACTION_CURSOR
+        const val DEFAULT_GESTURE_SWIPE_UP = GESTURE_ACTION_NONE
+        const val DEFAULT_GESTURE_SWIPE_DOWN = GESTURE_ACTION_NONE
     }
 
+    private val appContext: Context = context.applicationContext
+
     val prefs: SharedPreferences =
-        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     var enabledLanguages: List<String>
         get() {
@@ -447,6 +527,251 @@ class KeyboardPrefs(context: Context) {
     var screenshotClipboardEnabled: Boolean
         get() = prefs.getBoolean(KEY_SCREENSHOT_CLIPBOARD, false)
         set(value) = prefs.edit().putBoolean(KEY_SCREENSHOT_CLIPBOARD, value).apply()
+
+    var snippetsEnabled: Boolean
+        get() = prefs.getBoolean(KEY_SNIPPETS_ENABLED, DEFAULT_SNIPPETS_ENABLED)
+        set(value) = prefs.edit().putBoolean(KEY_SNIPPETS_ENABLED, value).apply()
+
+    var snippetsJson: String
+        get() = prefs.getString(KEY_SNIPPETS_JSON, DEFAULT_SNIPPETS_JSON) ?: DEFAULT_SNIPPETS_JSON
+        set(value) = prefs.edit().putString(KEY_SNIPPETS_JSON, value).apply()
+
+    var toolbarOrder: String
+        get() = prefs.getString(KEY_TOOLBAR_ORDER, DEFAULT_TOOLBAR_ORDER) ?: DEFAULT_TOOLBAR_ORDER
+        set(value) = prefs.edit().putString(KEY_TOOLBAR_ORDER, value).apply()
+
+    var cursorSensitivityDp: Int
+        get() = prefs.getInt(KEY_CURSOR_SENSITIVITY_DP, DEFAULT_CURSOR_SENSITIVITY_DP)
+            .coerceIn(MIN_CURSOR_SENSITIVITY_DP, MAX_CURSOR_SENSITIVITY_DP)
+        set(value) = prefs.edit()
+            .putInt(KEY_CURSOR_SENSITIVITY_DP, value.coerceIn(MIN_CURSOR_SENSITIVITY_DP, MAX_CURSOR_SENSITIVITY_DP))
+            .apply()
+
+    var gestureSpaceSwipe: Int
+        get() = prefs.getInt(KEY_GESTURE_SPACE_SWIPE, DEFAULT_GESTURE_SPACE_SWIPE)
+            .coerceIn(GESTURE_ACTION_NONE, GESTURE_ACTION_HIDE_KB)
+        set(value) = prefs.edit()
+            .putInt(KEY_GESTURE_SPACE_SWIPE, value.coerceIn(GESTURE_ACTION_NONE, GESTURE_ACTION_HIDE_KB))
+            .apply()
+
+    var gestureSwipeUp: Int
+        get() = prefs.getInt(KEY_GESTURE_SWIPE_UP, DEFAULT_GESTURE_SWIPE_UP)
+            .coerceIn(GESTURE_ACTION_NONE, GESTURE_ACTION_HIDE_KB)
+        set(value) = prefs.edit()
+            .putInt(KEY_GESTURE_SWIPE_UP, value.coerceIn(GESTURE_ACTION_NONE, GESTURE_ACTION_HIDE_KB))
+            .apply()
+
+    var gestureSwipeDown: Int
+        get() = prefs.getInt(KEY_GESTURE_SWIPE_DOWN, DEFAULT_GESTURE_SWIPE_DOWN)
+            .coerceIn(GESTURE_ACTION_NONE, GESTURE_ACTION_HIDE_KB)
+        set(value) = prefs.edit()
+            .putInt(KEY_GESTURE_SWIPE_DOWN, value.coerceIn(GESTURE_ACTION_NONE, GESTURE_ACTION_HIDE_KB))
+            .apply()
+
+    var bgImageEnabled: Boolean
+        get() = prefs.getBoolean(KEY_BG_IMAGE_ENABLED, DEFAULT_BG_IMAGE_ENABLED)
+        set(value) = prefs.edit().putBoolean(KEY_BG_IMAGE_ENABLED, value).apply()
+
+    var bgImageBlurDp: Int
+        get() = prefs.getInt(KEY_BG_IMAGE_BLUR_DP, DEFAULT_BG_IMAGE_BLUR_DP).coerceIn(0, 25)
+        set(value) = prefs.edit().putInt(KEY_BG_IMAGE_BLUR_DP, value.coerceIn(0, 25)).apply()
+
+    var bgImageDim: Int
+        get() = prefs.getInt(KEY_BG_IMAGE_DIM, DEFAULT_BG_IMAGE_DIM).coerceIn(0, 90)
+        set(value) = prefs.edit().putInt(KEY_BG_IMAGE_DIM, value.coerceIn(0, 90)).apply()
+
+    var keyImageDim: Int
+        get() = prefs.getInt(KEY_KEY_IMAGE_DIM, DEFAULT_KEY_IMAGE_DIM).coerceIn(0, 90)
+        set(value) = prefs.edit().putInt(KEY_KEY_IMAGE_DIM, value.coerceIn(0, 90)).apply()
+
+    var customFontName: String
+        get() = prefs.getString(KEY_CUSTOM_FONT_NAME, DEFAULT_CUSTOM_FONT_NAME) ?: DEFAULT_CUSTOM_FONT_NAME
+        set(value) = prefs.edit().putString(KEY_CUSTOM_FONT_NAME, value).apply()
+
+    var themeAssetsRevision: Int
+        get() = prefs.getInt(KEY_THEME_ASSETS_REVISION, 0)
+        set(value) = prefs.edit().putInt(KEY_THEME_ASSETS_REVISION, value).apply()
+
+    fun bumpThemeAssetsRevision() {
+        themeAssetsRevision = themeAssetsRevision + 1
+    }
+
+    var soundMode: Int
+        get() = prefs.getInt(KEY_SOUND_MODE, DEFAULT_SOUND_MODE)
+            .coerceIn(SOUND_MODE_SYNTH, SOUND_MODE_CUSTOM)
+        set(value) = prefs.edit()
+            .putInt(KEY_SOUND_MODE, value.coerceIn(SOUND_MODE_SYNTH, SOUND_MODE_CUSTOM))
+            .apply()
+
+    var soundPitchHz: Int
+        get() = prefs.getInt(KEY_SOUND_PITCH_HZ, DEFAULT_SOUND_PITCH_HZ)
+            .coerceIn(MIN_SOUND_PITCH_HZ, MAX_SOUND_PITCH_HZ)
+        set(value) = prefs.edit()
+            .putInt(KEY_SOUND_PITCH_HZ, value.coerceIn(MIN_SOUND_PITCH_HZ, MAX_SOUND_PITCH_HZ))
+            .apply()
+
+    var soundDecayMs: Int
+        get() = prefs.getInt(KEY_SOUND_DECAY_MS, DEFAULT_SOUND_DECAY_MS)
+            .coerceIn(MIN_SOUND_DECAY_MS, MAX_SOUND_DECAY_MS)
+        set(value) = prefs.edit()
+            .putInt(KEY_SOUND_DECAY_MS, value.coerceIn(MIN_SOUND_DECAY_MS, MAX_SOUND_DECAY_MS))
+            .apply()
+
+    var soundClickNoise: Int
+        get() = prefs.getInt(KEY_SOUND_CLICK_NOISE, DEFAULT_SOUND_CLICK_NOISE).coerceIn(0, 100)
+        set(value) = prefs.edit().putInt(KEY_SOUND_CLICK_NOISE, value.coerceIn(0, 100)).apply()
+
+    var soundPitchVariance: Int
+        get() = prefs.getInt(KEY_SOUND_PITCH_VARIANCE, DEFAULT_SOUND_PITCH_VARIANCE).coerceIn(0, 15)
+        set(value) = prefs.edit().putInt(KEY_SOUND_PITCH_VARIANCE, value.coerceIn(0, 15)).apply()
+
+    var soundModifierOffset: Boolean
+        get() = prefs.getBoolean(KEY_SOUND_MODIFIER_OFFSET, DEFAULT_SOUND_MODIFIER_OFFSET)
+        set(value) = prefs.edit().putBoolean(KEY_SOUND_MODIFIER_OFFSET, value).apply()
+
+    var soundAssetsRevision: Int
+        get() = prefs.getInt(KEY_SOUND_ASSETS_REVISION, 0)
+        set(value) = prefs.edit().putInt(KEY_SOUND_ASSETS_REVISION, value).apply()
+
+    fun bumpSoundAssetsRevision() {
+        soundAssetsRevision = soundAssetsRevision + 1
+    }
+
+    var hapticOnRelease: Boolean
+        get() = prefs.getBoolean(KEY_HAPTIC_ON_RELEASE, DEFAULT_HAPTIC_ON_RELEASE)
+        set(value) = prefs.edit().putBoolean(KEY_HAPTIC_ON_RELEASE, value).apply()
+
+    var hapticDurationMs: Int
+        get() = prefs.getInt(KEY_HAPTIC_DURATION_MS, DEFAULT_HAPTIC_DURATION_MS)
+            .coerceIn(MIN_HAPTIC_DURATION_MS, MAX_HAPTIC_DURATION_MS)
+        set(value) = prefs.edit()
+            .putInt(KEY_HAPTIC_DURATION_MS, value.coerceIn(MIN_HAPTIC_DURATION_MS, MAX_HAPTIC_DURATION_MS))
+            .apply()
+
+    fun resetSection(section: String) {
+        when (section) {
+            SECTION_TYPING -> prefs.edit()
+                .putBoolean(KEY_SUGGESTIONS_ENABLED, true)
+                .putBoolean(KEY_AUTO_CORRECT_ENABLED, false)
+                .putBoolean(KEY_AUTO_CAPS, true)
+                .putBoolean(KEY_DOUBLE_SPACE_PERIOD, true)
+                .putBoolean(KEY_SMART_PUNCTUATION, true)
+                .putBoolean(KEY_VI_MODERN_TONE, false)
+                .putBoolean(KEY_VI_AUTO_RESTORE, true)
+                .putBoolean(KEY_DYNAMIC_HITBOX, true)
+                .putBoolean(KEY_BACKSPACE_RECOMPOSE, true)
+                .apply()
+
+            SECTION_GESTURES -> prefs.edit()
+                .putBoolean(KEY_SPACE_CURSOR_GLIDE, true)
+                .putBoolean(KEY_SPACE_LONG_PRESS_LANG, true)
+                .putBoolean(KEY_SWIPE_DELETE_WORD, true)
+                .putBoolean(KEY_LONG_PRESS_SYMBOLS, true)
+                .putInt(KEY_LONG_PRESS_ENTER_ACTION, ENTER_LONG_PRESS_POPUP)
+                .putInt(KEY_LONG_PRESS_DELAY_MS, DEFAULT_LONG_PRESS_MS)
+                .putInt(KEY_CURSOR_SENSITIVITY_DP, DEFAULT_CURSOR_SENSITIVITY_DP)
+                .putInt(KEY_GESTURE_SPACE_SWIPE, DEFAULT_GESTURE_SPACE_SWIPE)
+                .putInt(KEY_GESTURE_SWIPE_UP, DEFAULT_GESTURE_SWIPE_UP)
+                .putInt(KEY_GESTURE_SWIPE_DOWN, DEFAULT_GESTURE_SWIPE_DOWN)
+                .apply()
+
+            SECTION_TOOLBAR -> prefs.edit()
+                .putBoolean(KEY_SHOW_TOP_UTILITY_BAR, true)
+                .putString(KEY_TOOLBAR_ORDER, DEFAULT_TOOLBAR_ORDER)
+                .putInt(KEY_EMOJI_BUTTON_MODE, EMOJI_BTN_TOP_BAR)
+                .putBoolean(KEY_SHOW_EMOJI_KEY, false)
+                .putBoolean(KEY_SHOW_SETTINGS_KEY, true)
+                .putBoolean(KEY_SHOW_COMMA_KEY, true)
+                .putBoolean(KEY_SHOW_PERIOD_KEY, true)
+                .putBoolean(KEY_SHOW_NUMBER_ROW, false)
+                .putBoolean(KEY_SHOW_SUB_LABELS, true)
+                .putInt(KEY_ONE_HANDED_MODE, ONE_HANDED_OFF)
+                .apply()
+
+            SECTION_SNIPPETS -> prefs.edit()
+                .putBoolean(KEY_SNIPPETS_ENABLED, DEFAULT_SNIPPETS_ENABLED)
+                .putString(KEY_SNIPPETS_JSON, DEFAULT_SNIPPETS_JSON)
+                .apply()
+
+            SECTION_STYLE -> prefs.edit()
+                .putInt(KEY_THEME_MODE, THEME_SYSTEM)
+                .putInt(KEY_KEYBOARD_HEIGHT_DP, DEFAULT_HEIGHT_DP)
+                .putBoolean(KEY_CUSTOM_CSS_ENABLED, false)
+                .putString(KEY_CUSTOM_CSS, "")
+                .putBoolean(KEY_KEY_POPUP_ENABLED, true)
+                .apply()
+
+            SECTION_IMAGES -> {
+                ThemeAssetStore.clearAllImages(appContext)
+                prefs.edit()
+                    .putBoolean(KEY_BG_IMAGE_ENABLED, DEFAULT_BG_IMAGE_ENABLED)
+                    .putInt(KEY_BG_IMAGE_BLUR_DP, DEFAULT_BG_IMAGE_BLUR_DP)
+                    .putInt(KEY_BG_IMAGE_DIM, DEFAULT_BG_IMAGE_DIM)
+                    .putInt(KEY_KEY_IMAGE_DIM, DEFAULT_KEY_IMAGE_DIM)
+                    .apply()
+                bumpThemeAssetsRevision()
+            }
+
+            SECTION_FONT -> {
+                ThemeAssetStore.clearCustomFont(appContext)
+                prefs.edit()
+                    .putString(KEY_CUSTOM_FONT_NAME, DEFAULT_CUSTOM_FONT_NAME)
+                    .apply()
+                bumpThemeAssetsRevision()
+            }
+
+            SECTION_ANIMATION -> prefs.edit()
+                .putBoolean(KEY_KEYPRESS_ANIMATION, true)
+                .putInt(KEY_ANIM_PRESET, ANIM_PRESET_BOUNCY)
+                .putInt(KEY_ANIM_DURATION_MS, DEFAULT_ANIM_DURATION_MS)
+                .putInt(KEY_ANIM_SCALE_DEPTH, DEFAULT_ANIM_SCALE_DEPTH)
+                .putInt(KEY_ANIM_BOUNCE, DEFAULT_ANIM_BOUNCE)
+                .putBoolean(KEY_ANIM_RIPPLE, false)
+                .putBoolean(KEY_ANIM_POPUP_FADE, true)
+                .putBoolean(KEY_ANIM_PANEL_TRANSITION, true)
+                .apply()
+
+            SECTION_FEEDBACK -> {
+                ThemeAssetStore.clearAllSounds(appContext)
+                prefs.edit()
+                    .putBoolean(KEY_HAPTIC_ENABLED, true)
+                    .putInt(KEY_HAPTIC_STRENGTH, HAPTIC_MEDIUM)
+                    .putBoolean(KEY_HAPTIC_ON_RELEASE, DEFAULT_HAPTIC_ON_RELEASE)
+                    .putInt(KEY_HAPTIC_DURATION_MS, DEFAULT_HAPTIC_DURATION_MS)
+                    .putBoolean(KEY_SOUND_ENABLED, false)
+                    .putInt(KEY_SOUND_PROFILE, SOUND_PROFILE_SOFT)
+                    .putInt(KEY_SOUND_VOLUME, DEFAULT_SOUND_VOLUME)
+                    .putInt(KEY_SOUND_MODE, DEFAULT_SOUND_MODE)
+                    .putInt(KEY_SOUND_PITCH_HZ, DEFAULT_SOUND_PITCH_HZ)
+                    .putInt(KEY_SOUND_DECAY_MS, DEFAULT_SOUND_DECAY_MS)
+                    .putInt(KEY_SOUND_CLICK_NOISE, DEFAULT_SOUND_CLICK_NOISE)
+                    .putInt(KEY_SOUND_PITCH_VARIANCE, DEFAULT_SOUND_PITCH_VARIANCE)
+                    .putBoolean(KEY_SOUND_MODIFIER_OFFSET, DEFAULT_SOUND_MODIFIER_OFFSET)
+                    .apply()
+                bumpSoundAssetsRevision()
+            }
+
+            SECTION_CLIPBOARD -> prefs.edit()
+                .putBoolean(KEY_CLIPBOARD_ENABLED, true)
+                .putInt(KEY_CLIPBOARD_AUTO_CLEAR_MIN, CLIP_AUTO_CLEAR_OFF)
+                .putBoolean(KEY_SCREENSHOT_CLIPBOARD, false)
+                .putBoolean(KEY_AGGRESSIVE_STANDBY_TRIM, true)
+                .apply()
+
+            SECTION_ALL -> {
+                resetSection(SECTION_TYPING)
+                resetSection(SECTION_GESTURES)
+                resetSection(SECTION_TOOLBAR)
+                resetSection(SECTION_SNIPPETS)
+                resetSection(SECTION_STYLE)
+                resetSection(SECTION_IMAGES)
+                resetSection(SECTION_FONT)
+                resetSection(SECTION_ANIMATION)
+                resetSection(SECTION_FEEDBACK)
+                resetSection(SECTION_CLIPBOARD)
+            }
+        }
+    }
 
     private fun sanitizeClipboardAutoClearMinutes(minutes: Int): Int = when (minutes) {
         CLIP_AUTO_CLEAR_15M, CLIP_AUTO_CLEAR_30M, CLIP_AUTO_CLEAR_60M -> minutes

@@ -9,7 +9,10 @@ import android.inputmethodservice.InputMethodService
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.text.InputType
+import android.view.KeyCharacterMap
+import android.view.KeyEvent
 import android.view.View
 import android.view.WindowInsetsController
 import android.view.inputmethod.EditorInfo
@@ -18,6 +21,7 @@ import com.truelight.ime.clipboard.ClipboardHistoryManager
 import com.truelight.ime.config.KeyboardConfig
 import com.truelight.ime.config.KeyboardPrefs
 import com.truelight.ime.config.PrefsProvider
+import com.truelight.ime.config.SnippetManager
 import com.truelight.ime.emoji.EmojiSearchIndex
 import com.truelight.ime.engine.InputEngine
 import com.truelight.ime.engine.SimpleWordEngine
@@ -54,6 +58,12 @@ class TrueLightIME : InputMethodService(),
     private var activeLanguage: LanguageSpec = LanguageRegistry.EN_US
     private var activeEngine: InputEngine = SimpleWordEngine()
 
+    private var snippetsEnabledCached: Boolean = KeyboardPrefs.DEFAULT_SNIPPETS_ENABLED
+    private var cachedSnippetsMap: Map<String, String> = emptyMap()
+    private var incognitoActive: Boolean = false
+    private var lastSwipeDeletedText: String? = null
+    private var mediaAssetsLoaded: Boolean = false
+
     private val standbyTrimRunnable = Runnable {
         if (!isKeyboardVisible) {
             keyboardView?.releaseStandbyMemory()
@@ -78,6 +88,7 @@ class TrueLightIME : InputMethodService(),
         clipboardManager.setScreenshotDetectionEnabled(prefs.screenshotClipboardEnabled)
         prefs.prefs.registerOnSharedPreferenceChangeListener(this)
         LanguageRegistry.reloadInstalledPacks(this)
+        reloadSnippetsCache()
         loadLanguageAndSuggestions()
     }
 
@@ -94,6 +105,8 @@ class TrueLightIME : InputMethodService(),
 
     override fun onDestroy() {
         mainHandler.removeCallbacks(standbyTrimRunnable)
+        keyboardView?.theme?.recycleMediaAssets()
+        mediaAssetsLoaded = false
         EmojiSearchIndex.release()
         setKeyboardVisibility(false)
         prefs.prefs.unregisterOnSharedPreferenceChangeListener(this)
@@ -108,6 +121,7 @@ class TrueLightIME : InputMethodService(),
         view.suggestionManager = suggestionManager
         view.clipboardManager = clipboardManager
         keyboardView = view
+        view.setIncognitoActive(incognitoActive)
         applySettingsToView()
         return view
     }
@@ -117,18 +131,20 @@ class TrueLightIME : InputMethodService(),
         mainHandler.removeCallbacks(standbyTrimRunnable)
         setKeyboardVisibility(true)
 
+        lastSwipeDeletedText = null
         activeEngine.reset()
         broker.updateTarget(currentInputConnection, info)
         suggestionManager.updateEditorPrivacy(info)
         clipboardManager.setAutoClearMinutes(prefs.clipboardAutoClearMinutes)
         clipboardManager.setScreenshotDetectionEnabled(prefs.screenshotClipboardEnabled)
-        if (prefs.clipboardEnabled && prefs.screenshotClipboardEnabled) {
+        if (prefs.clipboardEnabled && !incognitoActive && prefs.screenshotClipboardEnabled) {
             clipboardManager.scanRecentScreenshots()
         }
         loadLanguageAndSuggestions()
 
         val view = keyboardView ?: return
         view.currentImeAction = info.imeOptions and EditorInfo.IME_MASK_ACTION
+        view.setIncognitoActive(incognitoActive)
         applySettingsToView()
         syncNextLetterMask()
 
@@ -149,6 +165,7 @@ class TrueLightIME : InputMethodService(),
     override fun onFinishInputView(finishingInput: Boolean) {
         super.onFinishInputView(finishingInput)
         setKeyboardVisibility(false)
+        lastSwipeDeletedText = null
         broker.finishComposingText()
         activeEngine.reset()
         syncNextLetterMask()
@@ -159,12 +176,16 @@ class TrueLightIME : InputMethodService(),
     override fun onWindowHidden() {
         super.onWindowHidden()
         setKeyboardVisibility(false)
+        lastSwipeDeletedText = null
         broker.finishComposingText()
         activeEngine.reset()
         syncNextLetterMask()
         suggestionManager.clearSuggestions()
         suggestionManager.clearUndo()
+        keyboardView?.theme?.recycleMediaAssets()
+        mediaAssetsLoaded = false
         keyboardView?.releaseTransientUiMemory()
+        keyboardView?.invalidate()
         if (::clipboardManager.isInitialized) {
             clipboardManager.pruneExpired()
         }
@@ -177,6 +198,8 @@ class TrueLightIME : InputMethodService(),
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            keyboardView?.theme?.recycleMediaAssets()
+            mediaAssetsLoaded = false
             keyboardView?.releaseTransientUiMemory()
             keyboardView?.releaseStandbyMemory()
             EmojiSearchIndex.release()
@@ -223,7 +246,7 @@ class TrueLightIME : InputMethodService(),
                 updateNavigationBarColor()
             }
             KeyboardPrefs.KEY_CLIPBOARD_ENABLED -> {
-                clipboardManager.setEnabled(prefs.clipboardEnabled)
+                clipboardManager.setEnabled(prefs.clipboardEnabled && !incognitoActive)
                 keyboardView?.invalidate()
             }
             KeyboardPrefs.KEY_CLIPBOARD_AUTO_CLEAR_MIN -> {
@@ -232,10 +255,14 @@ class TrueLightIME : InputMethodService(),
             }
             KeyboardPrefs.KEY_SCREENSHOT_CLIPBOARD -> {
                 clipboardManager.setScreenshotDetectionEnabled(prefs.screenshotClipboardEnabled)
-                if (prefs.screenshotClipboardEnabled) {
+                if (prefs.screenshotClipboardEnabled && !incognitoActive) {
                     clipboardManager.scanRecentScreenshots()
                 }
                 keyboardView?.invalidate()
+            }
+            KeyboardPrefs.KEY_SNIPPETS_ENABLED,
+            KeyboardPrefs.KEY_SNIPPETS_JSON -> {
+                reloadSnippetsCache()
             }
             KeyboardPrefs.KEY_ONE_HANDED_MODE,
             KeyboardPrefs.KEY_ANIM_PRESET,
@@ -244,7 +271,30 @@ class TrueLightIME : InputMethodService(),
             KeyboardPrefs.KEY_ANIM_BOUNCE,
             KeyboardPrefs.KEY_ANIM_RIPPLE,
             KeyboardPrefs.KEY_ANIM_POPUP_FADE,
-            KeyboardPrefs.KEY_ANIM_PANEL_TRANSITION -> {
+            KeyboardPrefs.KEY_ANIM_PANEL_TRANSITION,
+            KeyboardPrefs.KEY_TOOLBAR_ORDER,
+            KeyboardPrefs.KEY_CURSOR_SENSITIVITY_DP,
+            KeyboardPrefs.KEY_GESTURE_SPACE_SWIPE,
+            KeyboardPrefs.KEY_GESTURE_SWIPE_UP,
+            KeyboardPrefs.KEY_GESTURE_SWIPE_DOWN,
+            KeyboardPrefs.KEY_SOUND_MODE,
+            KeyboardPrefs.KEY_SOUND_PITCH_HZ,
+            KeyboardPrefs.KEY_SOUND_DECAY_MS,
+            KeyboardPrefs.KEY_SOUND_CLICK_NOISE,
+            KeyboardPrefs.KEY_SOUND_PITCH_VARIANCE,
+            KeyboardPrefs.KEY_SOUND_MODIFIER_OFFSET,
+            KeyboardPrefs.KEY_SOUND_ASSETS_REVISION,
+            KeyboardPrefs.KEY_HAPTIC_ON_RELEASE,
+            KeyboardPrefs.KEY_HAPTIC_DURATION_MS -> {
+                applySettingsToView()
+            }
+            KeyboardPrefs.KEY_BG_IMAGE_ENABLED,
+            KeyboardPrefs.KEY_BG_IMAGE_BLUR_DP,
+            KeyboardPrefs.KEY_BG_IMAGE_DIM,
+            KeyboardPrefs.KEY_KEY_IMAGE_DIM,
+            KeyboardPrefs.KEY_CUSTOM_FONT_NAME,
+            KeyboardPrefs.KEY_THEME_ASSETS_REVISION -> {
+                mediaAssetsLoaded = false
                 applySettingsToView()
             }
             KeyboardPrefs.KEY_AGGRESSIVE_STANDBY_TRIM -> {
@@ -265,6 +315,7 @@ class TrueLightIME : InputMethodService(),
                 // Read dynamically on key press; no layout rebuild needed
             }
             else -> {
+                reloadSnippetsCache()
                 loadLanguageAndSuggestions()
                 applySettingsToView()
             }
@@ -330,9 +381,27 @@ class TrueLightIME : InputMethodService(),
         )
     }
 
-    private fun applySettingsToView() {
-        val view = keyboardView ?: return
-        val config = KeyboardConfig(
+    private fun reloadSnippetsCache() {
+        snippetsEnabledCached = prefs.snippetsEnabled
+        cachedSnippetsMap = if (snippetsEnabledCached) {
+            val parsed = SnippetManager.parse(prefs.snippetsJson)
+            if (parsed.isEmpty()) {
+                emptyMap()
+            } else {
+                val map = HashMap<String, String>(parsed.size * 2)
+                for (i in 0 until parsed.size) {
+                    val entry = parsed[i]
+                    map[entry.trigger] = entry.expansion
+                }
+                map
+            }
+        } else {
+            emptyMap()
+        }
+    }
+
+    private fun buildConfig(): KeyboardConfig {
+        return KeyboardConfig(
             themeMode = prefs.themeMode,
             customCssEnabled = prefs.customCssEnabled,
             customCss = prefs.customCss,
@@ -367,9 +436,43 @@ class TrueLightIME : InputMethodService(),
             animBounce = prefs.animBounce,
             animRippleEnabled = prefs.animRippleEnabled,
             animPopupFadeEnabled = prefs.animPopupFadeEnabled,
-            animPanelTransitionEnabled = prefs.animPanelTransitionEnabled
+            animPanelTransitionEnabled = prefs.animPanelTransitionEnabled,
+            toolbarOrder = prefs.toolbarOrder,
+            cursorSensitivityDp = prefs.cursorSensitivityDp,
+            gestureSpaceSwipe = prefs.gestureSpaceSwipe,
+            gestureSwipeUp = prefs.gestureSwipeUp,
+            gestureSwipeDown = prefs.gestureSwipeDown,
+            bgImageEnabled = prefs.bgImageEnabled,
+            bgImageDim = prefs.bgImageDim,
+            keyImageDim = prefs.keyImageDim,
+            customFontName = prefs.customFontName,
+            themeAssetsRevision = prefs.themeAssetsRevision,
+            hapticOnRelease = prefs.hapticOnRelease,
+            hapticDurationMs = prefs.hapticDurationMs,
+            soundMode = prefs.soundMode,
+            soundPitchHz = prefs.soundPitchHz,
+            soundDecayMs = prefs.soundDecayMs,
+            soundClickNoise = prefs.soundClickNoise,
+            soundPitchVariance = prefs.soundPitchVariance,
+            soundModifierOffset = prefs.soundModifierOffset,
+            soundAssetsRevision = prefs.soundAssetsRevision
         )
-        view.applyConfig(this, config)
+    }
+
+    private fun applySettingsToView() {
+        val view = keyboardView ?: return
+        view.applyConfig(this, buildConfig())
+        if (!mediaAssetsLoaded) {
+            view.theme.loadMediaAssets(
+                context = this,
+                bgEnabled = prefs.bgImageEnabled,
+                bgDim = prefs.bgImageDim,
+                keyDim = prefs.keyImageDim,
+                customFontName = prefs.customFontName
+            )
+            mediaAssetsLoaded = true
+            view.invalidate()
+        }
         syncNextLetterMask()
         updateNavigationBarColor()
     }
@@ -437,7 +540,126 @@ class TrueLightIME : InputMethodService(),
 
     // --- OnKeyboardActionListener Implementation ---
 
+    private fun tryExpandSnippet(): Boolean {
+        if (!snippetsEnabledCached || cachedSnippetsMap.isEmpty() || broker.isDirectDispatch()) {
+            return false
+        }
+        val ic = currentInputConnection ?: return false
+        val clipLatest = if (prefs.clipboardEnabled && !incognitoActive) {
+            clipboardManager.getClips().firstOrNull()
+        } else {
+            null
+        }
+
+        // 1. Check trailing non-whitespace token before cursor (covers ";date", ";time", "omw", etc.)
+        val before = try {
+            ic.getTextBeforeCursor(32, 0)
+        } catch (_: Exception) {
+            null
+        }
+        if (!before.isNullOrEmpty()) {
+            var start = before.length
+            while (start > 0) {
+                val ch = before[start - 1]
+                if (ch == ' ' || ch == '\n' || ch == '\t' || ch == '\r') break
+                start--
+            }
+            if (start < before.length) {
+                val token = before.subSequence(start, before.length).toString()
+                val expanded = SnippetManager.expand(token, cachedSnippetsMap, clipLatest)
+                if (expanded != null) {
+                    ic.beginBatchEdit()
+                    try {
+                        if (activeEngine.length() > 0) {
+                            ic.finishComposingText()
+                            activeEngine.reset()
+                        }
+                        ic.deleteSurroundingText(token.length, 0)
+                        ic.commitText(expanded.text, 1)
+                    } finally {
+                        ic.endBatchEdit()
+                    }
+                    moveCursorBack(expanded.cursorBackOffset)
+                    suggestionManager.clearSuggestions()
+                    suggestionManager.clearUndo()
+                    return true
+                }
+            }
+        }
+
+        // 2. Fallback: check active composing word directly
+        if (activeEngine.length() > 0) {
+            val composing = activeEngine.getComposingText()
+            val expanded = SnippetManager.expand(composing, cachedSnippetsMap, clipLatest)
+            if (expanded != null) {
+                ic.beginBatchEdit()
+                try {
+                    ic.setComposingText(expanded.text, 1)
+                    ic.finishComposingText()
+                    activeEngine.reset()
+                } finally {
+                    ic.endBatchEdit()
+                }
+                moveCursorBack(expanded.cursorBackOffset)
+                suggestionManager.clearSuggestions()
+                suggestionManager.clearUndo()
+                return true
+            }
+        }
+
+        return false
+    }
+
+    private fun moveCursorBack(chars: Int) {
+        if (chars <= 0) return
+        val steps = chars.coerceAtMost(256)
+        for (i in 0 until steps) {
+            broker.sendDirectKeyEvent(KeyEvent.KEYCODE_DPAD_LEFT)
+        }
+    }
+
+    private fun captureWordToBeDeleted(): String? {
+        if (activeEngine.length() > 0) {
+            return activeEngine.getComposingText()
+        }
+        if (broker.isDirectDispatch()) return null
+        val ic = currentInputConnection ?: return null
+        val selected = try {
+            ic.getSelectedText(0)
+        } catch (_: Exception) {
+            null
+        }
+        if (!selected.isNullOrEmpty()) {
+            return selected.toString()
+        }
+        val before = try {
+            ic.getTextBeforeCursor(48, 0)
+        } catch (_: Exception) {
+            null
+        }
+        if (before.isNullOrEmpty()) return null
+
+        var idx = before.length
+        while (idx > 0 && (before[idx - 1] == ' ' || before[idx - 1] == '\t')) {
+            idx--
+        }
+        if (idx > 0) {
+            val ch = before[idx - 1]
+            if (ch == '\n' || ch == '\r') {
+                if (idx == before.length) idx--
+            } else if (ch.isLetterOrDigit() || ch == '_' || ch == '\'') {
+                while (idx > 0 && (before[idx - 1].isLetterOrDigit() || before[idx - 1] == '_' || before[idx - 1] == '\'')) {
+                    idx--
+                }
+            } else {
+                idx = (idx - 1).coerceAtLeast(0)
+            }
+        }
+        return if (idx < before.length) before.subSequence(idx, before.length).toString() else null
+    }
+
     override fun onChar(c: Char) {
+        lastSwipeDeletedText = null
         suggestionManager.clearUndo()
         val canProcess = !broker.isDirectDispatch() &&
             (c.isLetter() || (activeEngine.acceptsDigits && c.isDigit() && activeEngine.length() > 0) || c == '\'')
@@ -447,7 +669,9 @@ class TrueLightIME : InputMethodService(),
             if (result.isWordTerminated) {
                 if (result.text.isNotEmpty()) {
                     broker.finishComposingText()
-                    suggestionManager.learnCommittedWord(result.text)
+                    if (!incognitoActive) {
+                        suggestionManager.learnCommittedWord(result.text)
+                    }
                 }
                 suggestionManager.clearSuggestions()
 
@@ -483,7 +707,9 @@ class TrueLightIME : InputMethodService(),
                 }
                 broker.finishComposingText()
                 activeEngine.reset()
-                suggestionManager.learnCommittedWord(typed)
+                if (!incognitoActive) {
+                    suggestionManager.learnCommittedWord(typed)
+                }
             }
             suggestionManager.clearSuggestions()
             broker.commitCharWithSmartPunctuation(c, prefs.smartPunctuationEnabled)
@@ -493,7 +719,15 @@ class TrueLightIME : InputMethodService(),
     }
 
     override fun onSpace() {
-        broker.handleSpace(activeEngine, suggestionManager, prefs.doubleSpacePeriodEnabled)
+        lastSwipeDeletedText = null
+        if (!tryExpandSnippet()) {
+            val sm = if (incognitoActive) null else suggestionManager
+            broker.handleSpace(activeEngine, sm, prefs.doubleSpacePeriodEnabled)
+            if (incognitoActive) {
+                suggestionManager.clearSuggestions()
+                suggestionManager.clearUndo()
+            }
+        }
         syncNextLetterMask()
         updateAutoCaps()
         keyboardView?.invalidate()
@@ -503,16 +737,20 @@ class TrueLightIME : InputMethodService(),
         val allowRecompose = prefs.backspaceRecomposeEnabled && keyboardView?.isEmojiMode != true
         broker.handleBackspace(
             engine = activeEngine,
-            suggestionManager = suggestionManager,
+            suggestionManager = if (incognitoActive) null else suggestionManager,
             recomposeEnabled = allowRecompose,
             isRepeat = isRepeat
         )
+        if (incognitoActive && activeEngine.isEmpty()) {
+            suggestionManager.clearSuggestions()
+        }
         syncNextLetterMask()
         updateAutoCaps()
         keyboardView?.invalidate()
     }
 
     override fun onDeleteWord() {
+        lastSwipeDeletedText = captureWordToBeDeleted()
         broker.handleDeleteWord(activeEngine, suggestionManager)
         syncNextLetterMask()
         updateAutoCaps()
@@ -548,21 +786,36 @@ class TrueLightIME : InputMethodService(),
     }
 
     override fun onEnter() {
-        val isShiftPressed = keyboardView?.layout?.isShifted == true
-        broker.handleEnter(isShiftPressed, activeEngine, suggestionManager)
+        lastSwipeDeletedText = null
+        if (!tryExpandSnippet()) {
+            val isShiftPressed = keyboardView?.layout?.isShifted == true
+            val sm = if (incognitoActive) null else suggestionManager
+            broker.handleEnter(isShiftPressed, activeEngine, sm)
+            if (incognitoActive) {
+                suggestionManager.clearSuggestions()
+                suggestionManager.clearUndo()
+            }
+        }
         syncNextLetterMask()
         updateAutoCaps()
         keyboardView?.invalidate()
     }
 
     override fun onInsertNewline() {
-        broker.handleInsertNewline(activeEngine, suggestionManager)
+        lastSwipeDeletedText = null
+        val sm = if (incognitoActive) null else suggestionManager
+        broker.handleInsertNewline(activeEngine, sm)
+        if (incognitoActive) {
+            suggestionManager.clearSuggestions()
+            suggestionManager.clearUndo()
+        }
         syncNextLetterMask()
         updateAutoCaps()
         keyboardView?.invalidate()
     }
 
     override fun onEmoji(emoji: String) {
+        lastSwipeDeletedText = null
         if (activeEngine.length() > 0) {
             broker.finishComposingText()
             activeEngine.reset()
@@ -595,13 +848,20 @@ class TrueLightIME : InputMethodService(),
     }
 
     override fun onSuggestionSelected(word: String) {
-        broker.commitSuggestion(word, activeEngine, suggestionManager)
+        lastSwipeDeletedText = null
+        val sm = if (incognitoActive) null else suggestionManager
+        broker.commitSuggestion(word, activeEngine, sm)
+        if (incognitoActive) {
+            suggestionManager.clearSuggestions()
+            suggestionManager.clearUndo()
+        }
         syncNextLetterMask()
         updateAutoCaps()
         keyboardView?.invalidate()
     }
 
     override fun onClipSelected(text: String) {
+        lastSwipeDeletedText = null
         if (activeEngine.length() > 0) {
             broker.finishComposingText()
             activeEngine.reset()
@@ -615,6 +875,7 @@ class TrueLightIME : InputMethodService(),
     }
 
     override fun onImageClipSelected(uriString: String, mimeType: String) {
+        lastSwipeDeletedText = null
         if (activeEngine.length() > 0) {
             broker.finishComposingText()
             activeEngine.reset()
@@ -623,6 +884,85 @@ class TrueLightIME : InputMethodService(),
         syncNextLetterMask()
         suggestionManager.clearUndo()
         broker.commitImageClip(uriString, mimeType)
+        keyboardView?.invalidate()
+    }
+
+    override fun onUndoAction() {
+        if (!lastSwipeDeletedText.isNullOrEmpty()) {
+            onSwipeUndoDelete()
+            return
+        }
+        val undo = suggestionManager.consumeUndo()
+        if (undo != null && !broker.isDirectDispatch()) {
+            val ic = currentInputConnection
+            if (ic != null) {
+                ic.beginBatchEdit()
+                try {
+                    val deleteLen = undo.replacedWord.length + undo.trailing.length
+                    ic.deleteSurroundingText(deleteLen, 0)
+                    ic.commitText(undo.originalWord, 1)
+                } finally {
+                    ic.endBatchEdit()
+                }
+                if (!incognitoActive) {
+                    suggestionManager.learnCommittedWord(undo.originalWord)
+                }
+                suggestionManager.clearSuggestions()
+                syncNextLetterMask()
+                updateAutoCaps()
+                keyboardView?.invalidate()
+                return
+            }
+        }
+        val ic = currentInputConnection ?: return
+        if (activeEngine.length() > 0) {
+            broker.finishComposingText()
+            activeEngine.reset()
+            suggestionManager.clearSuggestions()
+        }
+        val now = SystemClock.uptimeMillis()
+        val metaState = KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON
+        ic.sendKeyEvent(
+            KeyEvent(
+                now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_Z, 0, metaState,
+                KeyCharacterMap.VIRTUAL_KEYBOARD, 0, KeyEvent.FLAG_SOFT_KEYBOARD
+            )
+        )
+        ic.sendKeyEvent(
+            KeyEvent(
+                now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_Z, 0, metaState,
+                KeyCharacterMap.VIRTUAL_KEYBOARD, 0, KeyEvent.FLAG_SOFT_KEYBOARD
+            )
+        )
+        syncNextLetterMask()
+        updateAutoCaps()
+        keyboardView?.invalidate()
+    }
+
+    override fun onToggleIncognito(): Boolean {
+        incognitoActive = !incognitoActive
+        clipboardManager.setEnabled(prefs.clipboardEnabled && !incognitoActive)
+        keyboardView?.setIncognitoActive(incognitoActive)
+        keyboardView?.invalidate()
+        return incognitoActive
+    }
+
+    override fun onHideKeyboardAction() {
+        requestHideSelf(0)
+    }
+
+    override fun onSwipeUndoDelete() {
+        val deleted = lastSwipeDeletedText ?: return
+        lastSwipeDeletedText = null
+        if (deleted.isEmpty()) return
+        if (activeEngine.length() > 0) {
+            broker.finishComposingText()
+            activeEngine.reset()
+            suggestionManager.clearSuggestions()
+        }
+        broker.commitText(deleted, 1)
+        syncNextLetterMask()
+        updateAutoCaps()
         keyboardView?.invalidate()
     }
 }

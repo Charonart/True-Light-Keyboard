@@ -415,6 +415,218 @@ class RemotePrefsClient(context: Context) {
         get() = getSnapshot()?.getBoolean(KeyboardPrefs.KEY_SCREENSHOT_CLIPBOARD, false) ?: false
         set(value) = putBool(KeyboardPrefs.KEY_SCREENSHOT_CLIPBOARD, value)
 
+    var snippetsEnabled: Boolean
+        get() = getSnapshot()?.getBoolean(
+            KeyboardPrefs.KEY_SNIPPETS_ENABLED,
+            KeyboardPrefs.DEFAULT_SNIPPETS_ENABLED
+        ) ?: KeyboardPrefs.DEFAULT_SNIPPETS_ENABLED
+        set(value) = putBool(KeyboardPrefs.KEY_SNIPPETS_ENABLED, value)
+
+    var snippetsJson: String
+        get() = getSnapshot()?.getString(
+            KeyboardPrefs.KEY_SNIPPETS_JSON,
+            KeyboardPrefs.DEFAULT_SNIPPETS_JSON
+        ) ?: KeyboardPrefs.DEFAULT_SNIPPETS_JSON
+        set(value) = putString(KeyboardPrefs.KEY_SNIPPETS_JSON, value)
+
+    var toolbarOrder: String
+        get() = getSnapshot()?.getString(
+            KeyboardPrefs.KEY_TOOLBAR_ORDER,
+            KeyboardPrefs.DEFAULT_TOOLBAR_ORDER
+        ) ?: KeyboardPrefs.DEFAULT_TOOLBAR_ORDER
+        set(value) = putString(KeyboardPrefs.KEY_TOOLBAR_ORDER, value)
+
+    var cursorSensitivityDp: Int
+        get() = (getSnapshot()?.getInt(
+            KeyboardPrefs.KEY_CURSOR_SENSITIVITY_DP,
+            KeyboardPrefs.DEFAULT_CURSOR_SENSITIVITY_DP
+        ) ?: KeyboardPrefs.DEFAULT_CURSOR_SENSITIVITY_DP)
+            .coerceIn(KeyboardPrefs.MIN_CURSOR_SENSITIVITY_DP, KeyboardPrefs.MAX_CURSOR_SENSITIVITY_DP)
+        set(value) = putInt(
+            KeyboardPrefs.KEY_CURSOR_SENSITIVITY_DP,
+            value.coerceIn(KeyboardPrefs.MIN_CURSOR_SENSITIVITY_DP, KeyboardPrefs.MAX_CURSOR_SENSITIVITY_DP)
+        )
+
+    var gestureSpaceSwipe: Int
+        get() = (getSnapshot()?.getInt(
+            KeyboardPrefs.KEY_GESTURE_SPACE_SWIPE,
+            KeyboardPrefs.DEFAULT_GESTURE_SPACE_SWIPE
+        ) ?: KeyboardPrefs.DEFAULT_GESTURE_SPACE_SWIPE)
+            .coerceIn(KeyboardPrefs.GESTURE_ACTION_NONE, KeyboardPrefs.GESTURE_ACTION_HIDE_KB)
+        set(value) = putInt(
+            KeyboardPrefs.KEY_GESTURE_SPACE_SWIPE,
+            value.coerceIn(KeyboardPrefs.GESTURE_ACTION_NONE, KeyboardPrefs.GESTURE_ACTION_HIDE_KB)
+        )
+
+    var gestureSwipeUp: Int
+        get() = (getSnapshot()?.getInt(
+            KeyboardPrefs.KEY_GESTURE_SWIPE_UP,
+            KeyboardPrefs.DEFAULT_GESTURE_SWIPE_UP
+        ) ?: KeyboardPrefs.DEFAULT_GESTURE_SWIPE_UP)
+            .coerceIn(KeyboardPrefs.GESTURE_ACTION_NONE, KeyboardPrefs.GESTURE_ACTION_HIDE_KB)
+        set(value) = putInt(
+            KeyboardPrefs.KEY_GESTURE_SWIPE_UP,
+            value.coerceIn(KeyboardPrefs.GESTURE_ACTION_NONE, KeyboardPrefs.GESTURE_ACTION_HIDE_KB)
+        )
+
+    var gestureSwipeDown: Int
+        get() = (getSnapshot()?.getInt(
+            KeyboardPrefs.KEY_GESTURE_SWIPE_DOWN,
+            KeyboardPrefs.DEFAULT_GESTURE_SWIPE_DOWN
+        ) ?: KeyboardPrefs.DEFAULT_GESTURE_SWIPE_DOWN)
+            .coerceIn(KeyboardPrefs.GESTURE_ACTION_NONE, KeyboardPrefs.GESTURE_ACTION_HIDE_KB)
+        set(value) = putInt(
+            KeyboardPrefs.KEY_GESTURE_SWIPE_DOWN,
+            value.coerceIn(KeyboardPrefs.GESTURE_ACTION_NONE, KeyboardPrefs.GESTURE_ACTION_HIDE_KB)
+        )
+
+    var bgImageEnabled: Boolean
+        get() = getSnapshot()?.getBoolean(
+            KeyboardPrefs.KEY_BG_IMAGE_ENABLED,
+            KeyboardPrefs.DEFAULT_BG_IMAGE_ENABLED
+        ) ?: KeyboardPrefs.DEFAULT_BG_IMAGE_ENABLED
+        set(value) = putBool(KeyboardPrefs.KEY_BG_IMAGE_ENABLED, value)
+
+    var bgImageBlurDp: Int
+        get() = (getSnapshot()?.getInt(
+            KeyboardPrefs.KEY_BG_IMAGE_BLUR_DP,
+            KeyboardPrefs.DEFAULT_BG_IMAGE_BLUR_DP
+        ) ?: KeyboardPrefs.DEFAULT_BG_IMAGE_BLUR_DP)
+            .coerceIn(0, 25)
+        set(value) = putInt(KeyboardPrefs.KEY_BG_IMAGE_BLUR_DP, value.coerceIn(0, 25))
+
+    var bgImageDim: Int
+        get() = (getSnapshot()?.getInt(
+            KeyboardPrefs.KEY_BG_IMAGE_DIM,
+            KeyboardPrefs.DEFAULT_BG_IMAGE_DIM
+        ) ?: KeyboardPrefs.DEFAULT_BG_IMAGE_DIM)
+            .coerceIn(0, 90)
+        set(value) = putInt(KeyboardPrefs.KEY_BG_IMAGE_DIM, value.coerceIn(0, 90))
+
+    var keyImageDim: Int
+        get() = (getSnapshot()?.getInt(
+            KeyboardPrefs.KEY_KEY_IMAGE_DIM,
+            KeyboardPrefs.DEFAULT_KEY_IMAGE_DIM
+        ) ?: KeyboardPrefs.DEFAULT_KEY_IMAGE_DIM)
+            .coerceIn(0, 90)
+        set(value) = putInt(KeyboardPrefs.KEY_KEY_IMAGE_DIM, value.coerceIn(0, 90))
+
+    var customFontName: String
+        get() = getSnapshot()?.getString(
+            KeyboardPrefs.KEY_CUSTOM_FONT_NAME,
+            KeyboardPrefs.DEFAULT_CUSTOM_FONT_NAME
+        ) ?: KeyboardPrefs.DEFAULT_CUSTOM_FONT_NAME
+        set(value) = putString(KeyboardPrefs.KEY_CUSTOM_FONT_NAME, value)
+
+    var themeAssetsRevision: Int
+        get() = getSnapshot()?.getInt(KeyboardPrefs.KEY_THEME_ASSETS_REVISION, 0) ?: 0
+        set(value) = putInt(KeyboardPrefs.KEY_THEME_ASSETS_REVISION, value)
+
+    fun bumpThemeAssetsRevision() {
+        invalidateCache()
+        callProvider(PrefsProvider.METHOD_BUMP_THEME_ASSETS_REVISION, null, null)
+    }
+
+    var soundMode: Int
+        get() = (getSnapshot()?.getInt(
+            KeyboardPrefs.KEY_SOUND_MODE,
+            KeyboardPrefs.DEFAULT_SOUND_MODE
+        ) ?: KeyboardPrefs.DEFAULT_SOUND_MODE)
+            .coerceIn(KeyboardPrefs.SOUND_MODE_SYNTH, KeyboardPrefs.SOUND_MODE_CUSTOM)
+        set(value) = putInt(
+            KeyboardPrefs.KEY_SOUND_MODE,
+            value.coerceIn(KeyboardPrefs.SOUND_MODE_SYNTH, KeyboardPrefs.SOUND_MODE_CUSTOM)
+        )
+
+    var soundPitchHz: Int
+        get() = (getSnapshot()?.getInt(
+            KeyboardPrefs.KEY_SOUND_PITCH_HZ,
+            KeyboardPrefs.DEFAULT_SOUND_PITCH_HZ
+        ) ?: KeyboardPrefs.DEFAULT_SOUND_PITCH_HZ)
+            .coerceIn(KeyboardPrefs.MIN_SOUND_PITCH_HZ, KeyboardPrefs.MAX_SOUND_PITCH_HZ)
+        set(value) = putInt(
+            KeyboardPrefs.KEY_SOUND_PITCH_HZ,
+            value.coerceIn(KeyboardPrefs.MIN_SOUND_PITCH_HZ, KeyboardPrefs.MAX_SOUND_PITCH_HZ)
+        )
+
+    var soundDecayMs: Int
+        get() = (getSnapshot()?.getInt(
+            KeyboardPrefs.KEY_SOUND_DECAY_MS,
+            KeyboardPrefs.DEFAULT_SOUND_DECAY_MS
+        ) ?: KeyboardPrefs.DEFAULT_SOUND_DECAY_MS)
+            .coerceIn(KeyboardPrefs.MIN_SOUND_DECAY_MS, KeyboardPrefs.MAX_SOUND_DECAY_MS)
+        set(value) = putInt(
+            KeyboardPrefs.KEY_SOUND_DECAY_MS,
+            value.coerceIn(KeyboardPrefs.MIN_SOUND_DECAY_MS, KeyboardPrefs.MAX_SOUND_DECAY_MS)
+        )
+
+    var soundClickNoise: Int
+        get() = (getSnapshot()?.getInt(
+            KeyboardPrefs.KEY_SOUND_CLICK_NOISE,
+            KeyboardPrefs.DEFAULT_SOUND_CLICK_NOISE
+        ) ?: KeyboardPrefs.DEFAULT_SOUND_CLICK_NOISE)
+            .coerceIn(0, 100)
+        set(value) = putInt(KeyboardPrefs.KEY_SOUND_CLICK_NOISE, value.coerceIn(0, 100))
+
+    var soundPitchVariance: Int
+        get() = (getSnapshot()?.getInt(
+            KeyboardPrefs.KEY_SOUND_PITCH_VARIANCE,
+            KeyboardPrefs.DEFAULT_SOUND_PITCH_VARIANCE
+        ) ?: KeyboardPrefs.DEFAULT_SOUND_PITCH_VARIANCE)
+            .coerceIn(0, 15)
+        set(value) = putInt(KeyboardPrefs.KEY_SOUND_PITCH_VARIANCE, value.coerceIn(0, 15))
+
+    var soundModifierOffset: Boolean
+        get() = getSnapshot()?.getBoolean(
+            KeyboardPrefs.KEY_SOUND_MODIFIER_OFFSET,
+            KeyboardPrefs.DEFAULT_SOUND_MODIFIER_OFFSET
+        ) ?: KeyboardPrefs.DEFAULT_SOUND_MODIFIER_OFFSET
+        set(value) = putBool(KeyboardPrefs.KEY_SOUND_MODIFIER_OFFSET, value)
+
+    var soundAssetsRevision: Int
+        get() = getSnapshot()?.getInt(KeyboardPrefs.KEY_SOUND_ASSETS_REVISION, 0) ?: 0
+        set(value) = putInt(KeyboardPrefs.KEY_SOUND_ASSETS_REVISION, value)
+
+    fun bumpSoundAssetsRevision() {
+        invalidateCache()
+        callProvider(PrefsProvider.METHOD_BUMP_SOUND_ASSETS_REVISION, null, null)
+    }
+
+    var hapticOnRelease: Boolean
+        get() = getSnapshot()?.getBoolean(
+            KeyboardPrefs.KEY_HAPTIC_ON_RELEASE,
+            KeyboardPrefs.DEFAULT_HAPTIC_ON_RELEASE
+        ) ?: KeyboardPrefs.DEFAULT_HAPTIC_ON_RELEASE
+        set(value) = putBool(KeyboardPrefs.KEY_HAPTIC_ON_RELEASE, value)
+
+    var hapticDurationMs: Int
+        get() = (getSnapshot()?.getInt(
+            KeyboardPrefs.KEY_HAPTIC_DURATION_MS,
+            KeyboardPrefs.DEFAULT_HAPTIC_DURATION_MS
+        ) ?: KeyboardPrefs.DEFAULT_HAPTIC_DURATION_MS)
+            .coerceIn(KeyboardPrefs.MIN_HAPTIC_DURATION_MS, KeyboardPrefs.MAX_HAPTIC_DURATION_MS)
+        set(value) = putInt(
+            KeyboardPrefs.KEY_HAPTIC_DURATION_MS,
+            value.coerceIn(KeyboardPrefs.MIN_HAPTIC_DURATION_MS, KeyboardPrefs.MAX_HAPTIC_DURATION_MS)
+        )
+
+    fun resetSection(section: String) {
+        invalidateCache()
+        callProvider(PrefsProvider.METHOD_RESET_SECTION, section, null)
+    }
+
+    fun exportProfileJson(): String {
+        val res = callProvider(PrefsProvider.METHOD_EXPORT_PROFILE, null, null)
+        return res?.getString(PrefsProvider.EXTRA_VALUE) ?: ""
+    }
+
+    fun importProfileJson(json: String): Boolean {
+        invalidateCache()
+        val extras = Bundle(1).apply { putString(PrefsProvider.EXTRA_VALUE, json) }
+        val res = callProvider(PrefsProvider.METHOD_IMPORT_PROFILE, null, extras)
+        return res?.getBoolean(PrefsProvider.EXTRA_VALUE, false) ?: false
+    }
+
     private fun sanitizeClipboardAutoClearMinutes(minutes: Int): Int = when (minutes) {
         KeyboardPrefs.CLIP_AUTO_CLEAR_15M,
         KeyboardPrefs.CLIP_AUTO_CLEAR_30M,

@@ -66,6 +66,10 @@ class KeyboardCanvasView(context: Context) : View(context) {
         fun onSuggestionSelected(word: String)
         fun onClipSelected(text: String)
         fun onImageClipSelected(uriString: String, mimeType: String)
+        fun onUndoAction() {}
+        fun onToggleIncognito(): Boolean = false
+        fun onHideKeyboardAction() {}
+        fun onSwipeUndoDelete() {}
     }
 
     companion object {
@@ -81,8 +85,13 @@ class KeyboardCanvasView(context: Context) : View(context) {
         private const val STRIP_ACTION_QUICK_PASTE_DISMISS = 8
         private const val STRIP_ACTION_SEARCH_EMOJI = 9
         private const val STRIP_ACTION_TOGGLE_BAR = 10
+        private const val STRIP_ACTION_CURSOR = 11
+        private const val STRIP_ACTION_UNDO = 12
+        private const val STRIP_ACTION_INCOGNITO = 13
 
-        private const val MAX_IDLE_STRIP_ACTIONS = 8
+        private const val MAX_IDLE_STRIP_ACTIONS = 10
+        private const val MAX_TOOLBAR_TOOLS = 8
+        private const val CURSOR_STRIP_SLOTS = 5
         private const val PANEL_TRANSITION_MS = 110L
 
         private const val CLIP_TITLE = "Clipboard"
@@ -107,6 +116,10 @@ class KeyboardCanvasView(context: Context) : View(context) {
         private const val ANIM_BUFFER_SIZE = 8
         private const val POPUP_FADE_DURATION_MS = 55L
         private const val MAX_ACCENT_VARIANTS = 12
+
+        // Preallocated zero-allocation ASCII token & case lookup tables for onDraw
+        private val ASCII_LOWER_STRINGS = Array(128) { it.toChar().lowercaseChar().toString() }
+        private val ASCII_UPPER_STRINGS = Array(128) { it.toChar().uppercaseChar().toString() }
     }
 
     var actionListener: OnKeyboardActionListener? = null
@@ -152,6 +165,8 @@ class KeyboardCanvasView(context: Context) : View(context) {
     var oneHandedMode: Int = KeyboardPrefs.ONE_HANDED_OFF
     var hapticEnabled: Boolean = true
     var hapticStrength: Int = KeyboardPrefs.HAPTIC_MEDIUM
+    var hapticOnRelease: Boolean = false
+    var hapticDurationMs: Int = KeyboardPrefs.DEFAULT_HAPTIC_DURATION_MS
     var soundEnabled: Boolean = false
     var soundProfile: Int = KeyboardPrefs.SOUND_PROFILE_SOFT
     var soundVolume: Int = KeyboardPrefs.DEFAULT_SOUND_VOLUME
@@ -174,6 +189,15 @@ class KeyboardCanvasView(context: Context) : View(context) {
     var spaceCursorGlideEnabled: Boolean = true
     var spaceLongPressLangEnabled: Boolean = true
     var swipeDeleteWordEnabled: Boolean = true
+    var cursorSensitivityDp: Int = KeyboardPrefs.DEFAULT_CURSOR_SENSITIVITY_DP
+    var gestureSpaceSwipe: Int = KeyboardPrefs.GESTURE_ACTION_CURSOR
+    var gestureSwipeUp: Int = KeyboardPrefs.GESTURE_ACTION_NONE
+    var gestureSwipeDown: Int = KeyboardPrefs.GESTURE_ACTION_NONE
+    private var incognitoActive: Boolean = false
+    private var isCursorStripMode: Boolean = false
+    private var pressedCursorStripBtn: Int = -1
+    private val configuredToolbarActions = IntArray(MAX_TOOLBAR_TOOLS)
+    private var configuredToolbarCount: Int = 0
 
     // Cached system services & preallocated VibrationEffects (zero allocation per keypress)
     private val vibrator: Vibrator? by lazy {
@@ -197,20 +221,31 @@ class KeyboardCanvasView(context: Context) : View(context) {
         }
     }
     private val keypressSoundPlayer = KeypressSoundPlayer(context.applicationContext)
-    private val hapticEffectLight: VibrationEffect? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        VibrationEffect.createOneShot(8L, 50)
-    } else {
-        null
+    private var hapticEffectDown: VibrationEffect? = null
+    private var hapticEffectRelease: VibrationEffect? = null
+
+    // Media asset reload tracking (lazy load on applyConfig, recycle on releaseMediaAssets)
+    private var lastBgImageEnabled: Boolean = false
+    private var lastBgImageDim: Int = -1
+    private var lastKeyImageDim: Int = -1
+    private var lastCustomFontName: String = ""
+    private var lastThemeAssetsRevision: Int = -1
+
+    // Zero-allocation preallocated media & extended CSS drawing objects for onDraw
+    private val tmpBitmapSrcRect = Rect()
+    private val tmpBitmapDstRect = RectF()
+    private val tmpBitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val tmpDimPaint = Paint().apply {
+        style = Paint.Style.FILL
+        color = 0xFF000000.toInt()
     }
-    private val hapticEffectMedium: VibrationEffect? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        VibrationEffect.createOneShot(14L, 120)
-    } else {
-        null
+    private val tmpPerKeyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val tmpClipPath = Path()
+    private val tmpPopupBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
     }
-    private val hapticEffectStrong: VibrationEffect? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        VibrationEffect.createOneShot(22L, 220)
-    } else {
-        null
+    private val tmpRipplePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
     }
 
     private val stripHeightPx: Float = 38f * density
@@ -331,6 +366,7 @@ class KeyboardCanvasView(context: Context) : View(context) {
     private val pointerDownX = FloatArray(MAX_POINTERS)
     private val pointerDownY = FloatArray(MAX_POINTERS)
     private val pointerLongPressConsumed = BooleanArray(MAX_POINTERS)
+    private val pointerVerticalSwipeConsumed = BooleanArray(MAX_POINTERS)
 
     // Precomputed 8-tooth gear unit vectors for zero-alloc vector rendering
     private val gearCos = FloatArray(8) { cos(it * PI / 4.0).toFloat() }
@@ -344,10 +380,13 @@ class KeyboardCanvasView(context: Context) : View(context) {
     private var longPressSlot: Int = -1
     private var deleteSlot: Int = -1
     private var deleteSwipeTriggered: Boolean = false
+    private var deleteSwipeMinX: Float = 0f
+    private var deleteSwipeUndoTriggered: Boolean = false
     private var backspaceDownUptimeMs: Long = 0L
     private var spaceSlot: Int = -1
     private var spaceGlideActive: Boolean = false
     private var spaceGlideSelectionMode: Boolean = false
+    private var spaceLangSwiped: Boolean = false
     private var spaceLastStepX: Float = 0f
 
     // Shift tap / double-tap / chording state
@@ -494,7 +533,61 @@ class KeyboardCanvasView(context: Context) : View(context) {
     init {
         isClickable = true
         isFocusable = true
+        parseToolbarOrder(KeyboardPrefs.DEFAULT_TOOLBAR_ORDER)
+        rebuildHapticEffects()
         syncAuxPaints()
+    }
+
+    fun setIncognitoActive(active: Boolean) {
+        if (incognitoActive != active) {
+            incognitoActive = active
+            invalidate()
+        }
+    }
+
+    private fun parseToolbarOrder(orderCsv: String) {
+        var count = 0
+        val len = orderCsv.length
+        var start = 0
+        while (start <= len && count < MAX_TOOLBAR_TOOLS) {
+            var end = orderCsv.indexOf(',', start)
+            if (end < 0) end = len
+            val token = orderCsv.substring(start, end).trim()
+            val action = when (token) {
+                "emoji" -> STRIP_ACTION_EMOJI
+                "search" -> STRIP_ACTION_SEARCH_EMOJI
+                "clipboard" -> STRIP_ACTION_CLIPBOARD
+                "onehanded" -> STRIP_ACTION_ONE_HANDED
+                "cursor" -> STRIP_ACTION_CURSOR
+                "undo" -> STRIP_ACTION_UNDO
+                "incognito" -> STRIP_ACTION_INCOGNITO
+                "settings" -> STRIP_ACTION_SETTINGS
+                else -> STRIP_ACTION_NONE
+            }
+            if (action != STRIP_ACTION_NONE) {
+                var dup = false
+                for (i in 0 until count) {
+                    if (configuredToolbarActions[i] == action) {
+                        dup = true
+                        break
+                    }
+                }
+                if (!dup) {
+                    configuredToolbarActions[count++] = action
+                }
+            }
+            start = end + 1
+        }
+        if (count == 0) {
+            configuredToolbarActions[0] = STRIP_ACTION_EMOJI
+            configuredToolbarActions[1] = STRIP_ACTION_SEARCH_EMOJI
+            configuredToolbarActions[2] = STRIP_ACTION_CLIPBOARD
+            configuredToolbarActions[3] = STRIP_ACTION_ONE_HANDED
+            configuredToolbarActions[4] = STRIP_ACTION_CURSOR
+            configuredToolbarActions[5] = STRIP_ACTION_SETTINGS
+            count = 6
+        }
+        configuredToolbarCount = count
     }
 
     private fun syncAuxPaints() {
@@ -505,6 +598,27 @@ class KeyboardCanvasView(context: Context) : View(context) {
         accentTintPaint.alpha = 48
         accentBorderPaint.color = theme.colorAccent
         accentBorderPaint.alpha = 128
+        tmpRipplePaint.color = theme.colorRipple
+        tmpPopupBorderPaint.color = theme.colorPopupBorder
+        tmpPopupBorderPaint.strokeWidth = theme.keyBorderWidth
+    }
+
+    private fun rebuildHapticEffects() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val dur = hapticDurationMs.coerceIn(
+                KeyboardPrefs.MIN_HAPTIC_DURATION_MS,
+                KeyboardPrefs.MAX_HAPTIC_DURATION_MS
+            ).toLong()
+            val amp = when (hapticStrength) {
+                KeyboardPrefs.HAPTIC_LIGHT -> 55
+                KeyboardPrefs.HAPTIC_STRONG -> 220
+                else -> 125
+            }
+            hapticEffectDown = VibrationEffect.createOneShot(dur, amp)
+            val relDur = (dur / 2L).coerceAtLeast(3L)
+            val relAmp = (amp * 0.65f).toInt().coerceIn(25, 255)
+            hapticEffectRelease = VibrationEffect.createOneShot(relDur, relAmp)
+        }
     }
 
     override fun onDetachedFromWindow() {
@@ -514,6 +628,7 @@ class KeyboardCanvasView(context: Context) : View(context) {
         resetAllTouches()
         clearKeyAnimations()
         clearClipboardThumbnails()
+        releaseMediaAssets()
         emojiPanel?.detach()
         keypressSoundPlayer.release()
     }
@@ -555,17 +670,57 @@ class KeyboardCanvasView(context: Context) : View(context) {
 
     fun applyConfig(context: Context, config: KeyboardConfig) {
         theme.applyTheme(context, config.themeMode, config.customCssEnabled, config.customCss)
+        val mediaChanged = lastBgImageEnabled != config.bgImageEnabled ||
+            lastBgImageDim != config.bgImageDim ||
+            lastKeyImageDim != config.keyImageDim ||
+            lastCustomFontName != config.customFontName ||
+            lastThemeAssetsRevision != config.themeAssetsRevision
+        if (mediaChanged) {
+            lastBgImageEnabled = config.bgImageEnabled
+            lastBgImageDim = config.bgImageDim
+            lastKeyImageDim = config.keyImageDim
+            lastCustomFontName = config.customFontName
+            lastThemeAssetsRevision = config.themeAssetsRevision
+            theme.loadMediaAssets(
+                context,
+                config.bgImageEnabled,
+                config.bgImageDim,
+                config.keyImageDim,
+                config.customFontName
+            )
+        }
         syncAuxPaints()
         emojiPanel?.syncThemeColors()
         keyboardHeightDp = config.heightDp
         oneHandedMode = config.oneHandedMode
         hapticEnabled = config.hapticEnabled
+        val prevHapticStrength = hapticStrength
+        val prevHapticDuration = hapticDurationMs
         hapticStrength = config.hapticStrength
+        hapticOnRelease = config.hapticOnRelease
+        hapticDurationMs = config.hapticDurationMs.coerceIn(
+            KeyboardPrefs.MIN_HAPTIC_DURATION_MS,
+            KeyboardPrefs.MAX_HAPTIC_DURATION_MS
+        )
+        if (prevHapticStrength != hapticStrength || prevHapticDuration != hapticDurationMs || hapticEffectDown == null) {
+            rebuildHapticEffects()
+        }
         soundEnabled = config.soundEnabled
         soundProfile = config.soundProfile
         soundVolume = config.soundVolume
         dynamicHitboxEnabled = config.dynamicHitboxEnabled
         keypressSoundPlayer.configure(context, soundEnabled, soundProfile, soundVolume)
+        keypressSoundPlayer.updateSettings(
+            mode = config.soundMode,
+            profile = soundProfile,
+            volume = soundVolume,
+            pitchHz = config.soundPitchHz,
+            decayMs = config.soundDecayMs,
+            clickNoise = config.soundClickNoise,
+            pitchVariance = config.soundPitchVariance,
+            modifierOffset = config.soundModifierOffset,
+            assetsRevision = config.soundAssetsRevision
+        )
         longPressSymbolsEnabled = config.longPressSymbols
         keyPopupEnabled = config.keyPopupEnabled
         keypressAnimationEnabled = config.keypressAnimation
@@ -587,6 +742,12 @@ class KeyboardCanvasView(context: Context) : View(context) {
         spaceCursorGlideEnabled = config.spaceCursorGlide
         spaceLongPressLangEnabled = config.spaceLongPressLang
         swipeDeleteWordEnabled = config.swipeDeleteWord
+        cursorSensitivityDp = config.cursorSensitivityDp
+            .coerceIn(KeyboardPrefs.MIN_CURSOR_SENSITIVITY_DP, KeyboardPrefs.MAX_CURSOR_SENSITIVITY_DP)
+        gestureSpaceSwipe = config.gestureSpaceSwipe
+        gestureSwipeUp = config.gestureSwipeUp
+        gestureSwipeDown = config.gestureSwipeDown
+        parseToolbarOrder(config.toolbarOrder)
 
         if (!keypressAnimationEnabled) {
             clearKeyAnimations()
@@ -623,6 +784,11 @@ class KeyboardCanvasView(context: Context) : View(context) {
         }
     }
 
+    fun releaseMediaAssets() {
+        theme.recycleMediaAssets()
+        lastThemeAssetsRevision = -1
+    }
+
     /**
      * Aggressive standby memory trim: releases Emoji panel, recent history cache,
      * EmojiSearchIndex, clipboard thumbnails, and resets emoji search cleanly.
@@ -631,6 +797,7 @@ class KeyboardCanvasView(context: Context) : View(context) {
         exitEmojiSearchMode(notifyInvalidate = false)
         clearClipboardThumbnails()
         clearKeyAnimations()
+        releaseMediaAssets()
         emojiPanel?.detach()
         emojiPanel = null
         historyManager = null
@@ -969,8 +1136,17 @@ class KeyboardCanvasView(context: Context) : View(context) {
             remeasureInternal(width, height)
         }
 
-        // 1. Draw Keyboard Background
+        // 1. Draw Keyboard Background (+ optional RGB_565 backdrop image & dim overlay)
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), theme.bgPaint)
+        val bgBmp = theme.bgImageBitmap
+        if (bgBmp != null && !bgBmp.isRecycled) {
+            drawCenterCroppedBitmap(canvas, bgBmp, 0f, 0f, width.toFloat(), height.toFloat())
+            val bgDimAlpha = theme.bgImageDimAlpha
+            if (bgDimAlpha > 0) {
+                tmpDimPaint.alpha = bgDimAlpha
+                canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), tmpDimPaint)
+            }
+        }
 
         // 2. Draw Suggestion / Utility Strip (if enabled & visible)
         if (currentStripHeight > 0f) {
@@ -997,6 +1173,10 @@ class KeyboardCanvasView(context: Context) : View(context) {
         val pressedScale = 1f - maxScaleDrop
         val rippleEnabled = animEnabled && animRippleEnabled
 
+        val hasPerKeyOverrides = theme.perKeyOverrides.isNotEmpty()
+        val hasPerKeyBitmaps = theme.perKeyBitmaps.isNotEmpty()
+        val isAlphaWithNumberRow = layout.showNumberRow && layout.currentMode == KeyboardLayout.Mode.ALPHA
+
         for (i in keys.indices) {
             val key = keys[i]
             val b = key.bounds
@@ -1005,13 +1185,29 @@ class KeyboardCanvasView(context: Context) : View(context) {
                 layout.currentMode == KeyboardLayout.Mode.ALPHA &&
                 (layout.isShifted || layout.isCapsLock)
             val isAccentKey = key.type == KeyModel.TYPE_ENTER || isShiftActive
+            val isNumberRowKey = isAlphaWithNumberRow && i < 10 && key.type == KeyModel.TYPE_NORMAL
 
-            val bgPaint = when {
+            val keyToken = if (hasPerKeyOverrides || hasPerKeyBitmaps) resolveKeyToken(key) else null
+            val perKeyOverride = if (hasPerKeyOverrides && keyToken != null) theme.perKeyOverrides[keyToken] else null
+            val keyRadius = perKeyOverride?.radiusDp?.let { (it * density).coerceIn(0f, 32f * density) } ?: radius
+
+            val baseBgPaint = when {
                 key.isPressed -> theme.keyPressedPaint
-                isAccentKey -> theme.accentPaint
+                key.type == KeyModel.TYPE_ENTER -> theme.enterBgPaint
+                isShiftActive -> theme.shiftActivePaint
+                key.type == KeyModel.TYPE_DELETE -> theme.backspaceBgPaint
                 key.type == KeyModel.TYPE_SPACE -> theme.spaceBgPaint
+                isNumberRowKey -> theme.numberRowBgPaint
                 key.type != KeyModel.TYPE_NORMAL -> theme.keySpecialPaint
                 else -> theme.keyBgPaint
+            }
+            val overrideBg = perKeyOverride?.bg
+            val bgPaint = if (!key.isPressed && overrideBg != null) {
+                tmpPerKeyPaint.style = Paint.Style.FILL
+                tmpPerKeyPaint.color = overrideBg
+                tmpPerKeyPaint
+            } else {
+                baseBgPaint
             }
 
             // Zero-allocation configurable spring-back release animation lookup
@@ -1077,12 +1273,39 @@ class KeyboardCanvasView(context: Context) : View(context) {
                         b.right,
                         b.bottom + shadowH
                     )
-                    canvas.drawRoundRect(theme.reusableRectF, radius, radius, theme.keyShadowPaint)
+                    canvas.drawRoundRect(theme.reusableRectF, keyRadius, keyRadius, theme.keyShadowPaint)
                 }
             }
 
             // Main keycap fill
-            canvas.drawRoundRect(b, radius, radius, bgPaint)
+            canvas.drawRoundRect(b, keyRadius, keyRadius, bgPaint)
+
+            // Optional per-key or per-group RGB_565 keycap image + dim overlay (0 alloc)
+            val keyBmp = (if (hasPerKeyBitmaps && keyToken != null) theme.perKeyBitmaps[keyToken] else null) ?: when (key.type) {
+                KeyModel.TYPE_ENTER -> theme.enterImageBitmap
+                KeyModel.TYPE_SPACE -> theme.spaceImageBitmap
+                KeyModel.TYPE_NORMAL -> theme.keyImageBitmap
+                else -> theme.specialImageBitmap
+            }
+            if (keyBmp != null && !keyBmp.isRecycled) {
+                tmpClipPath.rewind()
+                tmpClipPath.addRoundRect(b, keyRadius, keyRadius, Path.Direction.CW)
+                canvas.save()
+                canvas.clipPath(tmpClipPath)
+                drawCenterCroppedBitmap(canvas, keyBmp, b.left, b.top, b.right, b.bottom)
+                val keyDimAlpha = theme.keyImageDimAlpha
+                if (keyDimAlpha > 0) {
+                    tmpDimPaint.alpha = keyDimAlpha
+                    canvas.drawRect(b, tmpDimPaint)
+                }
+                if (key.isPressed) {
+                    val prevPressA = theme.keyPressedPaint.alpha
+                    theme.keyPressedPaint.alpha = 110
+                    canvas.drawRect(b, theme.keyPressedPaint)
+                    theme.keyPressedPaint.alpha = prevPressA
+                }
+                canvas.restore()
+            }
 
             // Smooth fading pressed highlight during release animation (zero-allocation)
             if (releaseProgress >= 0f) {
@@ -1091,7 +1314,7 @@ class KeyboardCanvasView(context: Context) : View(context) {
                 if (fadeAlpha > 0) {
                     val prevAlpha = theme.keyPressedPaint.alpha
                     theme.keyPressedPaint.alpha = fadeAlpha
-                    canvas.drawRoundRect(b, radius, radius, theme.keyPressedPaint)
+                    canvas.drawRoundRect(b, keyRadius, keyRadius, theme.keyPressedPaint)
                     theme.keyPressedPaint.alpha = prevAlpha
                 }
             }
@@ -1099,7 +1322,7 @@ class KeyboardCanvasView(context: Context) : View(context) {
             // Optional Keycap Ripple Glow (clipped to rounded key bounds, zero-allocation)
             if (rippleEnabled && (key.isPressed || releaseProgress >= 0f)) {
                 rippleClipPath.rewind()
-                rippleClipPath.addRoundRect(b, radius, radius, Path.Direction.CW)
+                rippleClipPath.addRoundRect(b, keyRadius, keyRadius, Path.Direction.CW)
                 canvas.save()
                 canvas.clipPath(rippleClipPath)
                 val rippleT = if (key.isPressed) 0.25f else (0.25f + 0.75f * releaseProgress)
@@ -1112,21 +1335,27 @@ class KeyboardCanvasView(context: Context) : View(context) {
                     ((1f - releaseProgress) * 85f).toInt().coerceIn(0, 255)
                 }
                 if (rippleAlpha > 0) {
-                    val prevRippleAlpha = accentTintPaint.alpha
-                    accentTintPaint.alpha = rippleAlpha
-                    canvas.drawCircle(b.centerX(), b.centerY(), rippleR, accentTintPaint)
-                    accentTintPaint.alpha = prevRippleAlpha
+                    val prevRippleAlpha = tmpRipplePaint.alpha
+                    tmpRipplePaint.alpha = rippleAlpha
+                    canvas.drawCircle(b.centerX(), b.centerY(), rippleR, tmpRipplePaint)
+                    tmpRipplePaint.alpha = prevRippleAlpha
                 }
                 canvas.restore()
             }
 
-            // Crisp hairline border
-            if (hasBorder) {
-                canvas.drawRoundRect(b, radius, radius, theme.keyBorderPaint)
+            // Crisp hairline border (with optional per-key CSS override)
+            val overrideBorder = perKeyOverride?.border
+            if (overrideBorder != null && (overrideBorder ushr 24) > 0) {
+                tmpPerKeyPaint.style = Paint.Style.STROKE
+                tmpPerKeyPaint.strokeWidth = maxOf(theme.keyBorderWidth, density)
+                tmpPerKeyPaint.color = overrideBorder
+                canvas.drawRoundRect(b, keyRadius, keyRadius, tmpPerKeyPaint)
+            } else if (hasBorder) {
+                canvas.drawRoundRect(b, keyRadius, keyRadius, theme.keyBorderPaint)
             }
 
             // Draw key content (Vector icon or styled typography)
-            drawKeyContent(canvas, key, isAccentKey)
+            drawKeyContent(canvas, key, isAccentKey, perKeyOverride?.textColor)
 
             // Draw secondary/sub-label if enabled
             if (layout.showSubLabels && layout.currentMode == KeyboardLayout.Mode.ALPHA) {
@@ -1188,28 +1417,111 @@ class KeyboardCanvasView(context: Context) : View(context) {
         }
     }
 
-    private fun drawKeyContent(canvas: Canvas, key: KeyModel, isAccentKey: Boolean) {
+    private fun resolveKeyToken(key: KeyModel): String {
+        return when (key.type) {
+            KeyModel.TYPE_SPACE -> "space"
+            KeyModel.TYPE_ENTER -> "enter"
+            KeyModel.TYPE_SHIFT -> "shift"
+            KeyModel.TYPE_DELETE -> "del"
+            KeyModel.TYPE_SWITCH_SYMBOLS -> "sym"
+            KeyModel.TYPE_SWITCH_ALPHA -> "abc"
+            KeyModel.TYPE_SWITCH_NUMPAD -> "num"
+            KeyModel.TYPE_EMOJI -> "emoji"
+            KeyModel.TYPE_SWITCH_LANG -> "lang"
+            else -> {
+                val code = key.code
+                if (code in 0..127) ASCII_LOWER_STRINGS[code] else key.label
+            }
+        }
+    }
+
+    private fun resolveKeyDisplayLabel(key: KeyModel): String {
+        if (key.type == KeyModel.TYPE_SPACE) {
+            val spaceOverride = theme.spaceLabelOverride
+            if (spaceOverride != null) return spaceOverride
+            return key.label
+        }
+        if (key.type == KeyModel.TYPE_NORMAL && layout.currentMode == KeyboardLayout.Mode.ALPHA) {
+            val code = key.code
+            if (code in 'A'.code..'Z'.code || code in 'a'.code..'z'.code) {
+                return when (theme.keyLabelCase) {
+                    "lower" -> ASCII_LOWER_STRINGS[code]
+                    "upper" -> ASCII_UPPER_STRINGS[code]
+                    else -> key.label
+                }
+            }
+        }
+        return key.label
+    }
+
+    private fun drawCenterCroppedBitmap(
+        canvas: Canvas,
+        bmp: Bitmap,
+        dstLeft: Float,
+        dstTop: Float,
+        dstRight: Float,
+        dstBottom: Float
+    ) {
+        val bw = bmp.width
+        val bh = bmp.height
+        val dstW = dstRight - dstLeft
+        val dstH = dstBottom - dstTop
+        if (bw <= 0 || bh <= 0 || dstW <= 0f || dstH <= 0f) return
+
+        val srcAspect = bw.toFloat() / bh.toFloat()
+        val dstAspect = dstW / dstH
+        if (srcAspect > dstAspect) {
+            val cropW = (bh * dstAspect).toInt().coerceIn(1, bw)
+            val xOff = (bw - cropW) / 2
+            tmpBitmapSrcRect.set(xOff, 0, xOff + cropW, bh)
+        } else {
+            val cropH = (bw / dstAspect).toInt().coerceIn(1, bh)
+            val yOff = (bh - cropH) / 2
+            tmpBitmapSrcRect.set(0, yOff, bw, yOff + cropH)
+        }
+        tmpBitmapDstRect.set(dstLeft, dstTop, dstRight, dstBottom)
+        canvas.drawBitmap(bmp, tmpBitmapSrcRect, tmpBitmapDstRect, tmpBitmapPaint)
+    }
+
+    private fun drawKeyContent(canvas: Canvas, key: KeyModel, isAccentKey: Boolean, perKeyTextColor: Int? = null) {
         val b = key.bounds
         when (key.type) {
             KeyModel.TYPE_SHIFT -> {
                 if (layout.currentMode == KeyboardLayout.Mode.ALPHA) {
                     drawShiftIcon(canvas, b, key.isPressed)
                 } else {
-                    drawCenteredText(canvas, key.label, b, theme.textSpecialPaint)
+                    drawCenteredTextWithColor(canvas, key.label, b, theme.textSpecialPaint, perKeyTextColor, key.isPressed)
                 }
             }
             KeyModel.TYPE_DELETE -> {
-                drawBackspaceIcon(canvas, b, theme.iconPaint)
+                if (perKeyTextColor != null && !key.isPressed) {
+                    val prev = theme.iconPaint.color
+                    theme.iconPaint.color = perKeyTextColor
+                    drawBackspaceIcon(canvas, b, theme.iconPaint)
+                    theme.iconPaint.color = prev
+                } else {
+                    drawBackspaceIcon(canvas, b, theme.iconPaint)
+                }
             }
             KeyModel.TYPE_ENTER -> {
-                val paint = if (key.isPressed) theme.iconPaint else theme.iconOnAccentPaint
+                val enterColor = when {
+                    key.isPressed -> theme.colorTextPrimary
+                    perKeyTextColor != null -> perKeyTextColor
+                    else -> theme.enterTextPaint.color
+                }
+                val paint = theme.iconOnAccentPaint
+                val prevColor = paint.color
+                paint.color = enterColor
                 drawContextualEnterIcon(canvas, b, paint)
+                paint.color = prevColor
                 val showEnterDot = (longPressEnterAction == KeyboardPrefs.ENTER_LONG_PRESS_EMOJI ||
                     longPressEnterAction == KeyboardPrefs.ENTER_LONG_PRESS_POPUP) &&
                     layout.currentMode != KeyboardLayout.Mode.NUMPAD
                 if (showEnterDot) {
-                    val dotPaint = if (key.isPressed) theme.iconFillPaint else theme.iconOnAccentFillPaint
+                    val dotPaint = theme.iconOnAccentFillPaint
+                    val prevDotColor = dotPaint.color
                     val prevAlpha = dotPaint.alpha
+                    dotPaint.color = enterColor
                     dotPaint.alpha = 185
                     canvas.drawCircle(
                         b.right - 6.5f * density,
@@ -1217,6 +1529,7 @@ class KeyboardCanvasView(context: Context) : View(context) {
                         2.0f * density,
                         dotPaint
                     )
+                    dotPaint.color = prevDotColor
                     dotPaint.alpha = prevAlpha
                 }
             }
@@ -1228,11 +1541,11 @@ class KeyboardCanvasView(context: Context) : View(context) {
                 if (key.label == "⚙") {
                     drawGearIcon(canvas, b.centerX(), b.centerY(), minOf(b.width(), b.height()) * 0.24f, theme.iconPaint)
                 } else {
-                    drawCenteredText(canvas, key.label, b, theme.textSpecialPaint)
+                    drawCenteredTextWithColor(canvas, key.label, b, theme.textSpecialPaint, perKeyTextColor, key.isPressed)
                 }
             }
             KeyModel.TYPE_SPACE -> {
-                drawCenteredText(canvas, key.label, b, theme.textSpacePaint)
+                drawCenteredTextWithColor(canvas, resolveKeyDisplayLabel(key), b, theme.textSpacePaint, perKeyTextColor, key.isPressed)
                 if (spaceGlideActive) {
                     val cy = b.centerY()
                     val chev = 4f * density
@@ -1248,12 +1561,31 @@ class KeyboardCanvasView(context: Context) : View(context) {
             KeyModel.TYPE_SWITCH_SYMBOLS,
             KeyModel.TYPE_SWITCH_ALPHA,
             KeyModel.TYPE_SWITCH_NUMPAD -> {
-                drawCenteredText(canvas, key.label, b, theme.textSpecialPaint)
+                drawCenteredTextWithColor(canvas, key.label, b, theme.textSpecialPaint, perKeyTextColor, key.isPressed)
             }
             else -> {
                 val textPaint = if (isAccentKey && !key.isPressed) theme.textOnAccentPaint else theme.textPrimaryPaint
-                drawCenteredText(canvas, key.label, b, textPaint)
+                drawCenteredTextWithColor(canvas, resolveKeyDisplayLabel(key), b, textPaint, perKeyTextColor, key.isPressed)
             }
+        }
+    }
+
+    private fun drawCenteredTextWithColor(
+        canvas: Canvas,
+        text: String,
+        b: RectF,
+        paint: Paint,
+        overrideColor: Int?,
+        isPressed: Boolean
+    ) {
+        if (text.isEmpty()) return
+        if (overrideColor != null && !isPressed) {
+            val prevColor = paint.color
+            paint.color = overrideColor
+            drawCenteredText(canvas, text, b, paint)
+            paint.color = prevColor
+        } else {
+            drawCenteredText(canvas, text, b, paint)
         }
     }
 
@@ -1670,6 +2002,103 @@ class KeyboardCanvasView(context: Context) : View(context) {
         canvas.drawLine(cx + s * 0.96f * dir, cy - s * 0.58f, cx + s * 0.96f * dir, cy + s * 0.58f, paint)
     }
 
+    private fun drawUndoIcon(canvas: Canvas, cx: Float, cy: Float, r: Float, paint: Paint) {
+        val path = theme.reusablePath
+        val arrowTipX = cx - r * 0.82f
+        val arrowTipY = cy - r * 0.24f
+        val arcR = r * 0.46f
+        val arcCx = cx + r * 0.30f
+        val arcCy = cy + r * 0.22f
+
+        // Curved undo shaft: starts at arrow tip, goes right, arcs 180 deg clockwise down & left
+        path.reset()
+        path.moveTo(arrowTipX, arrowTipY)
+        path.lineTo(arcCx, arrowTipY)
+        theme.reusableRectF.set(arcCx - arcR, arrowTipY, arcCx + arcR, arrowTipY + arcR * 2f)
+        path.arcTo(theme.reusableRectF, -90f, 180f, false)
+        path.lineTo(cx - r * 0.32f, arrowTipY + arcR * 2f)
+        canvas.drawPath(path, paint)
+
+        // Arrowhead pointing left
+        val head = r * 0.36f
+        canvas.drawLine(arrowTipX, arrowTipY, arrowTipX + head, arrowTipY - head * 0.88f, paint)
+        canvas.drawLine(arrowTipX, arrowTipY, arrowTipX + head, arrowTipY + head * 0.88f, paint)
+    }
+
+    private fun drawIncognitoIcon(canvas: Canvas, cx: Float, cy: Float, r: Float, active: Boolean) {
+        val strokePaint = if (active) accentStrokePaint else theme.iconSecondaryPaint
+        val path = theme.reusablePath
+
+        // Minimalist incognito hat crown
+        val brimY = cy - r * 0.14f
+        path.reset()
+        path.moveTo(cx - r * 0.54f, brimY)
+        path.lineTo(cx - r * 0.34f, cy - r * 0.82f)
+        path.lineTo(cx + r * 0.34f, cy - r * 0.82f)
+        path.lineTo(cx + r * 0.54f, brimY)
+        canvas.drawPath(path, strokePaint)
+
+        // Hat brim
+        canvas.drawLine(cx - r * 0.92f, brimY, cx + r * 0.92f, brimY, strokePaint)
+
+        // Glasses lenses + bridge
+        val lensY = cy + r * 0.42f
+        val lensDx = r * 0.44f
+        val lensR = r * 0.32f
+        canvas.drawCircle(cx - lensDx, lensY, lensR, strokePaint)
+        canvas.drawCircle(cx + lensDx, lensY, lensR, strokePaint)
+        canvas.drawLine(cx - lensDx + lensR, lensY, cx + lensDx - lensR, lensY, strokePaint)
+    }
+
+    private fun drawCursorToolIcon(canvas: Canvas, cx: Float, cy: Float, r: Float, paint: Paint) {
+        // Center caret I-beam
+        canvas.drawLine(cx, cy - r * 0.68f, cx, cy + r * 0.68f, paint)
+        canvas.drawLine(cx - r * 0.20f, cy - r * 0.68f, cx + r * 0.20f, cy - r * 0.68f, paint)
+        canvas.drawLine(cx - r * 0.20f, cy + r * 0.68f, cx + r * 0.20f, cy + r * 0.68f, paint)
+        // Left & right chevrons
+        drawChevronIcon(canvas, cx - r * 0.66f, cy, r * 0.44f, pointRight = false, paint)
+        drawChevronIcon(canvas, cx + r * 0.66f, cy, r * 0.44f, pointRight = true, paint)
+    }
+
+    private fun drawCursorStrip(canvas: Canvas) {
+        val w = width.toFloat()
+        val h = currentStripHeight
+        canvas.drawRect(0f, 0f, w, h, theme.stripBgPaint)
+        canvas.drawRect(0f, h - density, w, h, theme.stripDividerPaint)
+
+        val cy = (h - density) * 0.5f
+        val slotW = w / CURSOR_STRIP_SLOTS.toFloat()
+        val circleR = minOf(slotW * 0.36f, (h - density) * 0.42f)
+
+        for (i in 0 until CURSOR_STRIP_SLOTS) {
+            val cx = slotW * (i + 0.5f)
+            val isPressed = (pressedCursorStripBtn == i)
+            if (isPressed) {
+                canvas.drawCircle(cx, cy, circleR, theme.keyPressedPaint)
+            } else if (i == 0) {
+                val prevA = theme.keySpecialPaint.alpha
+                theme.keySpecialPaint.alpha = (prevA * 0.65f).toInt().coerceIn(0, 255)
+                canvas.drawCircle(cx, cy, circleR * 0.88f, theme.keySpecialPaint)
+                theme.keySpecialPaint.alpha = prevA
+            }
+            when (i) {
+                0 -> drawCloseXIcon(canvas, cx, cy, 4.6f * density, theme.iconPaint)
+                1 -> drawChevronIcon(canvas, cx, cy, 5.4f * density, pointRight = false, theme.iconPaint)
+                2 -> {
+                    // Select left: accent chevron + vertical selection bar
+                    drawChevronIcon(canvas, cx - 2.4f * density, cy, 4.8f * density, pointRight = false, accentStrokePaint)
+                    canvas.drawLine(cx + 4.2f * density, cy - 5.2f * density, cx + 4.2f * density, cy + 5.2f * density, accentStrokePaint)
+                }
+                3 -> {
+                    // Select right: vertical selection bar + accent chevron
+                    canvas.drawLine(cx - 4.2f * density, cy - 5.2f * density, cx - 4.2f * density, cy + 5.2f * density, accentStrokePaint)
+                    drawChevronIcon(canvas, cx + 2.4f * density, cy, 4.8f * density, pointRight = true, accentStrokePaint)
+                }
+                4 -> drawChevronIcon(canvas, cx, cy, 5.4f * density, pointRight = true, theme.iconPaint)
+            }
+        }
+    }
+
     private fun drawOneHandedGutter(canvas: Canvas, hasShadow: Boolean, hasBorder: Boolean) {
         // Subtle vertical hairline separating active keyboard area from gutter
         val divX = if (oneHandedMode == KeyboardPrefs.ONE_HANDED_LEFT) {
@@ -1763,26 +2192,27 @@ class KeyboardCanvasView(context: Context) : View(context) {
 
         val applyAlpha = alphaFactor < 0.999f
         val prevBgAlpha = theme.popupBgPaint.alpha
-        val prevBorderAlpha = theme.keyBorderPaint.alpha
+        val prevBorderAlpha = tmpPopupBorderPaint.alpha
         val prevTextAlpha = theme.popupTextPaint.alpha
         val prevSubAlpha = theme.popupSubTextPaint.alpha
         if (applyAlpha) {
             theme.popupBgPaint.alpha = (prevBgAlpha * alphaFactor).toInt().coerceIn(0, 255)
-            theme.keyBorderPaint.alpha = (prevBorderAlpha * alphaFactor).toInt().coerceIn(0, 255)
+            tmpPopupBorderPaint.alpha = (prevBorderAlpha * alphaFactor).toInt().coerceIn(0, 255)
             theme.popupTextPaint.alpha = (prevTextAlpha * alphaFactor).toInt().coerceIn(0, 255)
             theme.popupSubTextPaint.alpha = (prevSubAlpha * alphaFactor).toInt().coerceIn(0, 255)
         }
 
-        canvas.drawRoundRect(theme.reusableRectF, radius * 1.35f, radius * 1.35f, theme.popupBgPaint)
-        if (theme.keyBorderWidth > 0f && (theme.colorKeyBorder ushr 24) > 0) {
-            canvas.drawRoundRect(theme.reusableRectF, radius * 1.35f, radius * 1.35f, theme.keyBorderPaint)
+        val popRadius = theme.popupRadiusPx
+        canvas.drawRoundRect(theme.reusableRectF, popRadius, popRadius, theme.popupBgPaint)
+        if (theme.keyBorderWidth > 0f && (theme.colorPopupBorder ushr 24) > 0) {
+            canvas.drawRoundRect(theme.reusableRectF, popRadius, popRadius, tmpPopupBorderPaint)
         }
 
         val sub = activeKey.subLabel
         val showSub = sub != null && layout.showSubLabels && layout.currentMode == KeyboardLayout.Mode.ALPHA
 
         // When long-press triggered on a key with subLabel, display the subLabel as primary popup text
-        val mainText = if (popupLongPressTriggered && showSub) sub else activeKey.label
+        val mainText = if (popupLongPressTriggered && showSub) sub else resolveKeyDisplayLabel(activeKey)
         val textCenterY = if (clampedTopRow) {
             theme.reusableRectF.top + popH * 0.42f
         } else {
@@ -1800,7 +2230,7 @@ class KeyboardCanvasView(context: Context) : View(context) {
 
         if (applyAlpha) {
             theme.popupBgPaint.alpha = prevBgAlpha
-            theme.keyBorderPaint.alpha = prevBorderAlpha
+            tmpPopupBorderPaint.alpha = prevBorderAlpha
             theme.popupTextPaint.alpha = prevTextAlpha
             theme.popupSubTextPaint.alpha = prevSubAlpha
         }
@@ -1902,16 +2332,27 @@ class KeyboardCanvasView(context: Context) : View(context) {
         if (stripToolbarForcedOpen && activeSugCount > 0) {
             idleStripActions[n++] = STRIP_ACTION_TOGGLE_BAR
         }
-        idleStripActions[n++] = STRIP_ACTION_CLIPBOARD
-        if (emojiButtonMode == KeyboardPrefs.EMOJI_BTN_TOP_BAR) {
-            idleStripActions[n++] = STRIP_ACTION_EMOJI
+        var insertedLang = false
+        val hasMultiLang = layout.hasMultipleLanguages
+        for (i in 0 until configuredToolbarCount) {
+            if (n >= MAX_IDLE_STRIP_ACTIONS) break
+            val act = configuredToolbarActions[i]
+            if (act == STRIP_ACTION_EMOJI && emojiButtonMode != KeyboardPrefs.EMOJI_BTN_TOP_BAR) {
+                continue
+            }
+            if (act == STRIP_ACTION_SETTINGS && !showSettingsKey) {
+                continue
+            }
+            if (hasMultiLang && !insertedLang && act == STRIP_ACTION_SETTINGS && n < MAX_IDLE_STRIP_ACTIONS - 1) {
+                idleStripActions[n++] = STRIP_ACTION_LANG_PILL
+                insertedLang = true
+            }
+            idleStripActions[n++] = act
         }
-        idleStripActions[n++] = STRIP_ACTION_SEARCH_EMOJI
-        if (layout.hasMultipleLanguages) {
+        if (hasMultiLang && !insertedLang && n < MAX_IDLE_STRIP_ACTIONS) {
             idleStripActions[n++] = STRIP_ACTION_LANG_PILL
         }
-        idleStripActions[n++] = STRIP_ACTION_ONE_HANDED
-        if (showSettingsKey && n < MAX_IDLE_STRIP_ACTIONS) {
+        if (n == 0) {
             idleStripActions[n++] = STRIP_ACTION_SETTINGS
         }
         idleStripActionCount = n
@@ -1995,6 +2436,10 @@ class KeyboardCanvasView(context: Context) : View(context) {
     private fun drawSuggestionStrip(canvas: Canvas, nowMs: Long): Boolean {
         if (isEmojiSearchMode) {
             drawEmojiSearchStrip(canvas)
+            return false
+        }
+        if (isCursorStripMode) {
+            drawCursorStrip(canvas)
             return false
         }
 
@@ -2285,6 +2730,25 @@ class KeyboardCanvasView(context: Context) : View(context) {
                             }
                             drawOneHandedIcon(canvas, cx, cy, 8.2f * density, ohActive)
                         }
+                        STRIP_ACTION_CURSOR -> {
+                            if (isPressed) canvas.drawCircle(cx, cy, circleR, theme.keyPressedPaint)
+                            drawCursorToolIcon(canvas, cx, cy, 8.2f * density, theme.iconSecondaryPaint)
+                        }
+                        STRIP_ACTION_UNDO -> {
+                            if (isPressed) canvas.drawCircle(cx, cy, circleR, theme.keyPressedPaint)
+                            drawUndoIcon(canvas, cx, cy, 8.0f * density, theme.iconSecondaryPaint)
+                        }
+                        STRIP_ACTION_INCOGNITO -> {
+                            if (isPressed) {
+                                canvas.drawCircle(cx, cy, circleR, theme.keyPressedPaint)
+                            } else if (incognitoActive) {
+                                val pillHalfW = 16f * density
+                                val pillHalfH = 12.5f * density
+                                theme.reusableRectF.set(cx - pillHalfW, cy - pillHalfH, cx + pillHalfW, cy + pillHalfH)
+                                canvas.drawRoundRect(theme.reusableRectF, pillHalfH, pillHalfH, accentTintPaint)
+                            }
+                            drawIncognitoIcon(canvas, cx, cy, 8.2f * density, incognitoActive)
+                        }
                         STRIP_ACTION_SETTINGS -> {
                             if (isPressed) canvas.drawCircle(cx, cy, circleR, theme.keyPressedPaint)
                             drawGearIcon(canvas, cx, cy, 8.2f * density, theme.iconSecondaryPaint)
@@ -2342,8 +2806,8 @@ class KeyboardCanvasView(context: Context) : View(context) {
             if (isPressed) {
                 canvas.drawRoundRect(theme.reusableRectF, pillR, pillR, theme.keyPressedPaint)
             } else if (isPrimary) {
-                canvas.drawRoundRect(theme.reusableRectF, pillR, pillR, accentTintPaint)
-                canvas.drawRoundRect(theme.reusableRectF, pillR, pillR, accentBorderPaint)
+                canvas.drawRoundRect(theme.reusableRectF, pillR, pillR, theme.suggestPillPaint)
+                canvas.drawRoundRect(theme.reusableRectF, pillR, pillR, theme.suggestPillBorderPaint)
             }
 
             val paint = if (isPrimary) theme.suggestionBoldPaint else theme.suggestionTextPaint
@@ -3064,6 +3528,7 @@ class KeyboardCanvasView(context: Context) : View(context) {
         pointerDownX[slot] = px
         pointerDownY[slot] = py
         pointerLongPressConsumed[slot] = false
+        pointerVerticalSwipeConsumed[slot] = false
 
         key.isPressed = true
         popupLongPressTriggered = false
@@ -3078,6 +3543,8 @@ class KeyboardCanvasView(context: Context) : View(context) {
                 stripToolbarForcedOpen = false
                 deleteSlot = slot
                 deleteSwipeTriggered = false
+                deleteSwipeMinX = px
+                deleteSwipeUndoTriggered = false
                 backspaceDownUptimeMs = SystemClock.uptimeMillis()
                 if (isEmojiSearchMode) {
                     handleEmojiSearchBackspace()
@@ -3092,6 +3559,7 @@ class KeyboardCanvasView(context: Context) : View(context) {
                 spaceSlot = slot
                 spaceGlideActive = false
                 spaceGlideSelectionMode = false
+                spaceLangSwiped = false
                 spaceLastStepX = px
                 if (!isEmojiSearchMode && spaceLongPressLangEnabled && layout.hasMultipleLanguages) {
                     mainHandler.removeCallbacks(longPressRunnable)
@@ -3186,72 +3654,109 @@ class KeyboardCanvasView(context: Context) : View(context) {
                 continue
             }
 
-            // 1. Spacebar Horizontal Cursor Glide / Shift+Spacebar Drag Selection
+            // 1. Spacebar Horizontal Swipe (Cursor Glide / Shift+Spacebar Selection / Switch Language)
             if (slot == spaceSlot && key.type == KeyModel.TYPE_SPACE) {
-                if (!isEmojiSearchMode && spaceCursorGlideEnabled) {
-                    if (!spaceGlideActive && abs(px - pointerDownX[slot]) > touchSlop) {
-                        spaceGlideActive = true
-                        spaceLastStepX = px
-                        val isSelectChord = (shiftHoldSlot != -1) || layout.isShifted || layout.isCapsLock
-                        spaceGlideSelectionMode = isSelectChord
-                        if (isSelectChord && shiftHoldSlot != -1) {
-                            shiftUsedAsChord = true
+                if (!isEmojiSearchMode) {
+                    when (gestureSpaceSwipe) {
+                        KeyboardPrefs.GESTURE_ACTION_CURSOR -> {
+                            if (spaceCursorGlideEnabled) {
+                                if (!spaceGlideActive && abs(px - pointerDownX[slot]) > touchSlop) {
+                                    spaceGlideActive = true
+                                    spaceLastStepX = px
+                                    val isSelectChord = (shiftHoldSlot != -1) || layout.isShifted || layout.isCapsLock
+                                    spaceGlideSelectionMode = isSelectChord
+                                    if (isSelectChord && shiftHoldSlot != -1) {
+                                        shiftUsedAsChord = true
+                                    }
+                                    if (longPressSlot == slot) {
+                                        mainHandler.removeCallbacks(longPressRunnable)
+                                        longPressSlot = -1
+                                    }
+                                    needsInvalidate = true
+                                }
+                                if (spaceGlideActive) {
+                                    val isSelectChord = (shiftHoldSlot != -1) || layout.isShifted || layout.isCapsLock
+                                    if (isSelectChord) {
+                                        if (!spaceGlideSelectionMode) {
+                                            spaceGlideSelectionMode = true
+                                            needsInvalidate = true
+                                        }
+                                        if (shiftHoldSlot != -1) {
+                                            shiftUsedAsChord = true
+                                        }
+                                    } else if (spaceGlideSelectionMode) {
+                                        spaceGlideSelectionMode = false
+                                        needsInvalidate = true
+                                    }
+                                    val stepPx = cursorSensitivityDp.coerceIn(
+                                        KeyboardPrefs.MIN_CURSOR_SENSITIVITY_DP,
+                                        KeyboardPrefs.MAX_CURSOR_SENSITIVITY_DP
+                                    ) * density
+                                    val dx = px - spaceLastStepX
+                                    if (abs(dx) >= stepPx) {
+                                        val steps = (dx / stepPx).toInt()
+                                        spaceLastStepX += steps * stepPx
+                                        if (spaceGlideSelectionMode) {
+                                            actionListener?.onSelectCursor(steps)
+                                        } else {
+                                            actionListener?.onMoveCursor(steps)
+                                        }
+                                        triggerHaptic()
+                                    }
+                                }
+                            }
                         }
-                        if (longPressSlot == slot) {
-                            mainHandler.removeCallbacks(longPressRunnable)
-                            longPressSlot = -1
-                        }
-                        needsInvalidate = true
-                    }
-                    if (spaceGlideActive) {
-                        val isSelectChord = (shiftHoldSlot != -1) || layout.isShifted || layout.isCapsLock
-                        if (isSelectChord) {
-                            if (!spaceGlideSelectionMode) {
-                                spaceGlideSelectionMode = true
+                        KeyboardPrefs.GESTURE_ACTION_SWITCH_LANG -> {
+                            if (!spaceLangSwiped && abs(px - pointerDownX[slot]) > 48f * density) {
+                                spaceLangSwiped = true
+                                spaceGlideActive = true
+                                if (longPressSlot == slot) {
+                                    mainHandler.removeCallbacks(longPressRunnable)
+                                    longPressSlot = -1
+                                }
+                                triggerHaptic()
+                                actionListener?.onLanguageToggle()
                                 needsInvalidate = true
                             }
-                            if (shiftHoldSlot != -1) {
-                                shiftUsedAsChord = true
-                            }
-                        } else if (spaceGlideSelectionMode) {
-                            spaceGlideSelectionMode = false
-                            needsInvalidate = true
-                        }
-                        val stepPx = 18f * density
-                        val dx = px - spaceLastStepX
-                        if (abs(dx) >= stepPx) {
-                            val steps = (dx / stepPx).toInt()
-                            spaceLastStepX += steps * stepPx
-                            if (spaceGlideSelectionMode) {
-                                actionListener?.onSelectCursor(steps)
-                            } else {
-                                actionListener?.onMoveCursor(steps)
-                            }
-                            triggerHaptic()
                         }
                     }
                 }
                 continue
             }
 
-            // 2. Backspace Left-Swipe to Delete Whole Word (or clear Emoji Search query)
+            // 2. Backspace Left-Swipe to Delete Whole Word (and Swipe-Right before lift to Undo)
             if (slot == deleteSlot && key.type == KeyModel.TYPE_DELETE) {
-                if (swipeDeleteWordEnabled && !deleteSwipeTriggered && (pointerDownX[slot] - px) > 36f * density) {
-                    deleteSwipeTriggered = true
-                    mainHandler.removeCallbacks(backspaceRepeatRunnable)
-                    triggerHaptic()
-                    playKeySound(KeyModel.TYPE_DELETE)
-                    if (isEmojiSearchMode) {
-                        if (emojiSearchQuery.isNotEmpty()) {
-                            emojiSearchQuery.setLength(0)
-                            refreshEmojiSearchResults()
+                if (swipeDeleteWordEnabled) {
+                    if (!deleteSwipeTriggered && (pointerDownX[slot] - px) > 36f * density) {
+                        deleteSwipeTriggered = true
+                        deleteSwipeMinX = px
+                        deleteSwipeUndoTriggered = false
+                        mainHandler.removeCallbacks(backspaceRepeatRunnable)
+                        triggerHaptic()
+                        playKeySound(KeyModel.TYPE_DELETE)
+                        if (isEmojiSearchMode) {
+                            if (emojiSearchQuery.isNotEmpty()) {
+                                emojiSearchQuery.setLength(0)
+                                refreshEmojiSearchResults()
+                            } else {
+                                exitEmojiSearchMode()
+                            }
                         } else {
-                            exitEmojiSearchMode()
+                            actionListener?.onDeleteWord()
                         }
-                    } else {
-                        actionListener?.onDeleteWord()
+                        needsInvalidate = true
+                    } else if (deleteSwipeTriggered && !deleteSwipeUndoTriggered) {
+                        if (px < deleteSwipeMinX) {
+                            deleteSwipeMinX = px
+                        } else if ((px - deleteSwipeMinX) > 32f * density) {
+                            deleteSwipeUndoTriggered = true
+                            triggerHaptic()
+                            if (!isEmojiSearchMode) {
+                                actionListener?.onSwipeUndoDelete()
+                            }
+                            needsInvalidate = true
+                        }
                     }
-                    needsInvalidate = true
                 }
                 continue
             }
@@ -3259,6 +3764,33 @@ class KeyboardCanvasView(context: Context) : View(context) {
             // 3. Keep Shift locked while chording
             if (slot == shiftHoldSlot && key.type == KeyModel.TYPE_SHIFT) {
                 continue
+            }
+
+            // 3b. Clean vertical swipe gesture on main keyboard area (Swipe Up / Swipe Down)
+            if (!isEmojiSearchMode &&
+                !pointerLongPressConsumed[slot] &&
+                !pointerVerticalSwipeConsumed[slot] &&
+                (gestureSwipeUp != KeyboardPrefs.GESTURE_ACTION_NONE || gestureSwipeDown != KeyboardPrefs.GESTURE_ACTION_NONE)
+            ) {
+                val dx = px - pointerDownX[slot]
+                val dy = py - pointerDownY[slot]
+                if (abs(dy) > 64f * density && abs(dx) < 32f * density) {
+                    val action = if (dy < 0f) gestureSwipeUp else gestureSwipeDown
+                    if (action != KeyboardPrefs.GESTURE_ACTION_NONE) {
+                        pointerVerticalSwipeConsumed[slot] = true
+                        pointerLongPressConsumed[slot] = true
+                        if (longPressSlot == slot) {
+                            mainHandler.removeCallbacks(longPressRunnable)
+                            longPressSlot = -1
+                        }
+                        releaseKeyVisual(key, slot)
+                        pointerKeys[slot] = null
+                        dispatchVerticalGestureAction(action)
+                        triggerHaptic()
+                        needsInvalidate = true
+                        continue
+                    }
+                }
             }
 
             // 4. Slide to adjacent key (if long press hasn't already fired)
@@ -3309,6 +3841,7 @@ class KeyboardCanvasView(context: Context) : View(context) {
         pointerIds[slot] = -1
         pointerKeys[slot] = null
         pointerLongPressConsumed[slot] = false
+        pointerVerticalSwipeConsumed[slot] = false
 
         if (longPressSlot == slot) {
             mainHandler.removeCallbacks(longPressRunnable)
@@ -3318,6 +3851,7 @@ class KeyboardCanvasView(context: Context) : View(context) {
             mainHandler.removeCallbacks(backspaceRepeatRunnable)
             deleteSlot = -1
             deleteSwipeTriggered = false
+            deleteSwipeUndoTriggered = false
             backspaceDownUptimeMs = 0L
         }
 
@@ -3327,6 +3861,7 @@ class KeyboardCanvasView(context: Context) : View(context) {
             spaceSlot = -1
             spaceGlideActive = false
             spaceGlideSelectionMode = false
+            spaceLangSwiped = false
         }
         if (wasSpaceGlideSelection && layout.isShifted && !layout.isCapsLock && shiftHoldSlot == -1) {
             // Release one-shot Shift cleanly after finishing Shift+Spacebar drag selection
@@ -3364,6 +3899,7 @@ class KeyboardCanvasView(context: Context) : View(context) {
                 key.isPressed = false
                 if (wasPressed) {
                     recordKeyReleaseAnim(key)
+                    triggerReleaseHaptic()
                 }
             }
             if (activePopupKey === key) {
@@ -3433,9 +3969,35 @@ class KeyboardCanvasView(context: Context) : View(context) {
         }
     }
 
+    private fun dispatchVerticalGestureAction(action: Int) {
+        when (action) {
+            KeyboardPrefs.GESTURE_ACTION_SHIFT -> {
+                if (layout.currentMode == KeyboardLayout.Mode.ALPHA) {
+                    layout.updateShiftState(shifted = !layout.isShifted, caps = false)
+                }
+            }
+            KeyboardPrefs.GESTURE_ACTION_CLIPBOARD -> openClipboardOverlay()
+            KeyboardPrefs.GESTURE_ACTION_EMOJI -> setEmojiMode(true)
+            KeyboardPrefs.GESTURE_ACTION_HIDE_KB -> actionListener?.onHideKeyboardAction()
+        }
+    }
+
     // --- SUGGESTION / UTILITY STRIP TOUCH HANDLING ---
 
     private fun handleStripDownOrMove(x: Float, y: Float) {
+        if (isCursorStripMode && width > 0) {
+            mainHandler.removeCallbacks(stripLongPressRunnable)
+            pressedSuggestionIndex = -1
+            pressedStripAction = STRIP_ACTION_NONE
+            pressedCursorStripBtn = if (y < currentStripHeight) {
+                val slotW = width.toFloat() / CURSOR_STRIP_SLOTS.toFloat()
+                (x / slotW).toInt().coerceIn(0, CURSOR_STRIP_SLOTS - 1)
+            } else {
+                -1
+            }
+            return
+        }
+
         val sm = suggestionManager
         val count = sm?.activeSlotCount ?: 0
         if (count <= 0) {
@@ -3523,6 +4085,36 @@ class KeyboardCanvasView(context: Context) : View(context) {
 
     private fun handleStripUp() {
         mainHandler.removeCallbacks(stripLongPressRunnable)
+        if (isCursorStripMode) {
+            val btn = pressedCursorStripBtn
+            pressedCursorStripBtn = -1
+            when (btn) {
+                0 -> {
+                    triggerHaptic()
+                    playKeySound(KeyModel.TYPE_NORMAL)
+                    isCursorStripMode = false
+                }
+                1 -> {
+                    triggerHaptic()
+                    actionListener?.onMoveCursor(-1)
+                }
+                2 -> {
+                    triggerHaptic()
+                    actionListener?.onSelectCursor(-1)
+                }
+                3 -> {
+                    triggerHaptic()
+                    actionListener?.onSelectCursor(1)
+                }
+                4 -> {
+                    triggerHaptic()
+                    actionListener?.onMoveCursor(1)
+                }
+            }
+            invalidate()
+            return
+        }
+
         if (stripLongPressTriggered) {
             stripLongPressTriggered = false
             pressedSuggestionIndex = -1
@@ -3581,6 +4173,24 @@ class KeyboardCanvasView(context: Context) : View(context) {
                     KeyboardPrefs.ONE_HANDED_OFF
                 }
                 applyOneHandedModeFromUi(nextMode)
+            }
+            STRIP_ACTION_CURSOR -> {
+                triggerHaptic()
+                playKeySound(KeyModel.TYPE_NORMAL)
+                isCursorStripMode = true
+                pressedCursorStripBtn = -1
+                invalidate()
+            }
+            STRIP_ACTION_UNDO -> {
+                triggerHaptic()
+                playKeySound(KeyModel.TYPE_NORMAL)
+                actionListener?.onUndoAction()
+            }
+            STRIP_ACTION_INCOGNITO -> {
+                triggerHaptic()
+                playKeySound(KeyModel.TYPE_NORMAL)
+                val nowActive = actionListener?.onToggleIncognito() ?: !incognitoActive
+                setIncognitoActive(nowActive)
             }
             STRIP_ACTION_LANG_PILL,
             STRIP_ACTION_LANG_CENTER -> {
@@ -3907,6 +4517,7 @@ class KeyboardCanvasView(context: Context) : View(context) {
                 pointerKeys[i] = null
                 pointerIds[i] = -1
                 pointerLongPressConsumed[i] = false
+                pointerVerticalSwipeConsumed[i] = false
                 hadAny = true
             }
         }
@@ -3922,10 +4533,12 @@ class KeyboardCanvasView(context: Context) : View(context) {
             accentPopupDragged = false
             deleteSlot = -1
             deleteSwipeTriggered = false
+            deleteSwipeUndoTriggered = false
             backspaceDownUptimeMs = 0L
             spaceSlot = -1
             spaceGlideActive = false
             spaceGlideSelectionMode = false
+            spaceLangSwiped = false
             shiftHoldSlot = -1
             longPressSlot = -1
         }
@@ -3938,6 +4551,7 @@ class KeyboardCanvasView(context: Context) : View(context) {
             pointerKeys[i] = null
             pointerIds[i] = -1
             pointerLongPressConsumed[i] = false
+            pointerVerticalSwipeConsumed[i] = false
         }
         activePopupKey = null
         fadingPopupKey = null
@@ -3951,6 +4565,7 @@ class KeyboardCanvasView(context: Context) : View(context) {
         accentPopupDragged = false
         pressedSuggestionIndex = -1
         pressedStripAction = STRIP_ACTION_NONE
+        pressedCursorStripBtn = -1
         stripPointerId = -1
         stripLongPressTriggered = false
         oneHandedGutterPointerId = -1
@@ -3960,10 +4575,12 @@ class KeyboardCanvasView(context: Context) : View(context) {
         emojiSearchClosePressed = false
         deleteSlot = -1
         deleteSwipeTriggered = false
+        deleteSwipeUndoTriggered = false
         backspaceDownUptimeMs = 0L
         spaceSlot = -1
         spaceGlideActive = false
         spaceGlideSelectionMode = false
+        spaceLangSwiped = false
         shiftHoldSlot = -1
         shiftUsedAsChord = false
         longPressSlot = -1
@@ -3973,11 +4590,7 @@ class KeyboardCanvasView(context: Context) : View(context) {
         if (!hapticEnabled) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val vib = vibrator
-            val effect = when (hapticStrength) {
-                KeyboardPrefs.HAPTIC_LIGHT -> hapticEffectLight
-                KeyboardPrefs.HAPTIC_STRONG -> hapticEffectStrong
-                else -> hapticEffectMedium
-            }
+            val effect = hapticEffectDown
             if (vib != null && effect != null && vib.hasVibrator()) {
                 try {
                     vib.vibrate(effect)
@@ -3988,6 +4601,27 @@ class KeyboardCanvasView(context: Context) : View(context) {
             }
         }
         performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+    }
+
+    private fun triggerReleaseHaptic() {
+        if (!hapticEnabled || !hapticOnRelease) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val vib = vibrator
+            val effect = hapticEffectRelease
+            if (vib != null && effect != null && vib.hasVibrator()) {
+                try {
+                    vib.vibrate(effect)
+                    return
+                } catch (_: Throwable) {
+                    // Fallback below
+                }
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            performHapticFeedback(HapticFeedbackConstants.KEYBOARD_RELEASE)
+        } else {
+            performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        }
     }
 
     private fun playKeySound(keyType: Int) {

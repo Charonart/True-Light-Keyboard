@@ -40,6 +40,11 @@ class PrefsProvider : ContentProvider() {
         const val METHOD_INSTALL_PACK = "install_pack"
         const val METHOD_UNINSTALL_PACK = "uninstall_pack"
         const val METHOD_HAS_PACK_DICT = "has_pack_dict"
+        const val METHOD_RESET_SECTION = "reset_section"
+        const val METHOD_EXPORT_PROFILE = "export_profile"
+        const val METHOD_IMPORT_PROFILE = "import_profile"
+        const val METHOD_BUMP_THEME_ASSETS_REVISION = "bump_theme_assets_revision"
+        const val METHOD_BUMP_SOUND_ASSETS_REVISION = "bump_sound_assets_revision"
 
         const val KEY_IME_PSS_KB = "ime_pss_kb"
         const val KEY_IME_PRIVATE_DIRTY_KB = "ime_private_dirty_kb"
@@ -118,6 +123,28 @@ class PrefsProvider : ContentProvider() {
                     putInt(KeyboardPrefs.KEY_CLIPBOARD_AUTO_CLEAR_MIN, prefs.clipboardAutoClearMinutes)
                     putBoolean(KeyboardPrefs.KEY_SCREENSHOT_CLIPBOARD, prefs.screenshotClipboardEnabled)
                     putBoolean(KeyboardPrefs.KEY_AGGRESSIVE_STANDBY_TRIM, prefs.aggressiveStandbyTrimEnabled)
+                    putBoolean(KeyboardPrefs.KEY_SNIPPETS_ENABLED, prefs.snippetsEnabled)
+                    putString(KeyboardPrefs.KEY_SNIPPETS_JSON, prefs.snippetsJson)
+                    putString(KeyboardPrefs.KEY_TOOLBAR_ORDER, prefs.toolbarOrder)
+                    putInt(KeyboardPrefs.KEY_CURSOR_SENSITIVITY_DP, prefs.cursorSensitivityDp)
+                    putInt(KeyboardPrefs.KEY_GESTURE_SPACE_SWIPE, prefs.gestureSpaceSwipe)
+                    putInt(KeyboardPrefs.KEY_GESTURE_SWIPE_UP, prefs.gestureSwipeUp)
+                    putInt(KeyboardPrefs.KEY_GESTURE_SWIPE_DOWN, prefs.gestureSwipeDown)
+                    putBoolean(KeyboardPrefs.KEY_BG_IMAGE_ENABLED, prefs.bgImageEnabled)
+                    putInt(KeyboardPrefs.KEY_BG_IMAGE_BLUR_DP, prefs.bgImageBlurDp)
+                    putInt(KeyboardPrefs.KEY_BG_IMAGE_DIM, prefs.bgImageDim)
+                    putInt(KeyboardPrefs.KEY_KEY_IMAGE_DIM, prefs.keyImageDim)
+                    putString(KeyboardPrefs.KEY_CUSTOM_FONT_NAME, prefs.customFontName)
+                    putInt(KeyboardPrefs.KEY_THEME_ASSETS_REVISION, prefs.themeAssetsRevision)
+                    putInt(KeyboardPrefs.KEY_SOUND_MODE, prefs.soundMode)
+                    putInt(KeyboardPrefs.KEY_SOUND_PITCH_HZ, prefs.soundPitchHz)
+                    putInt(KeyboardPrefs.KEY_SOUND_DECAY_MS, prefs.soundDecayMs)
+                    putInt(KeyboardPrefs.KEY_SOUND_CLICK_NOISE, prefs.soundClickNoise)
+                    putInt(KeyboardPrefs.KEY_SOUND_PITCH_VARIANCE, prefs.soundPitchVariance)
+                    putBoolean(KeyboardPrefs.KEY_SOUND_MODIFIER_OFFSET, prefs.soundModifierOffset)
+                    putInt(KeyboardPrefs.KEY_SOUND_ASSETS_REVISION, prefs.soundAssetsRevision)
+                    putBoolean(KeyboardPrefs.KEY_HAPTIC_ON_RELEASE, prefs.hapticOnRelease)
+                    putInt(KeyboardPrefs.KEY_HAPTIC_DURATION_MS, prefs.hapticDurationMs)
                     putInt(KeyboardPrefs.KEY_DICT_REVISION, prefs.dictRevision)
                     putInt(KeyboardPrefs.KEY_HISTORY_REVISION, prefs.historyRevision)
                     putInt(KeyboardPrefs.KEY_PACKS_REVISION, prefs.packsRevision)
@@ -170,6 +197,10 @@ class PrefsProvider : ContentProvider() {
                     KeyboardPrefs.KEY_BACKSPACE_RECOMPOSE -> prefs.backspaceRecomposeEnabled = value
                     KeyboardPrefs.KEY_AGGRESSIVE_STANDBY_TRIM -> prefs.aggressiveStandbyTrimEnabled = value
                     KeyboardPrefs.KEY_SCREENSHOT_CLIPBOARD -> prefs.screenshotClipboardEnabled = value
+                    KeyboardPrefs.KEY_SNIPPETS_ENABLED -> prefs.snippetsEnabled = value
+                    KeyboardPrefs.KEY_BG_IMAGE_ENABLED -> prefs.bgImageEnabled = value
+                    KeyboardPrefs.KEY_SOUND_MODIFIER_OFFSET -> prefs.soundModifierOffset = value
+                    KeyboardPrefs.KEY_HAPTIC_ON_RELEASE -> prefs.hapticOnRelease = value
                     else -> prefs.prefs.edit().putBoolean(key, value).apply()
                 }
                 ctx.contentResolver.notifyChange(CONTENT_URI, null)
@@ -200,6 +231,21 @@ class PrefsProvider : ContentProvider() {
                     KeyboardPrefs.KEY_ANIM_SCALE_DEPTH -> prefs.animScaleDepth = value
                     KeyboardPrefs.KEY_ANIM_BOUNCE -> prefs.animBounce = value
                     KeyboardPrefs.KEY_CLIPBOARD_AUTO_CLEAR_MIN -> prefs.clipboardAutoClearMinutes = value
+                    KeyboardPrefs.KEY_CURSOR_SENSITIVITY_DP -> prefs.cursorSensitivityDp = value
+                    KeyboardPrefs.KEY_GESTURE_SPACE_SWIPE -> prefs.gestureSpaceSwipe = value
+                    KeyboardPrefs.KEY_GESTURE_SWIPE_UP -> prefs.gestureSwipeUp = value
+                    KeyboardPrefs.KEY_GESTURE_SWIPE_DOWN -> prefs.gestureSwipeDown = value
+                    KeyboardPrefs.KEY_BG_IMAGE_BLUR_DP -> prefs.bgImageBlurDp = value
+                    KeyboardPrefs.KEY_BG_IMAGE_DIM -> prefs.bgImageDim = value
+                    KeyboardPrefs.KEY_KEY_IMAGE_DIM -> prefs.keyImageDim = value
+                    KeyboardPrefs.KEY_THEME_ASSETS_REVISION -> prefs.themeAssetsRevision = value
+                    KeyboardPrefs.KEY_SOUND_MODE -> prefs.soundMode = value
+                    KeyboardPrefs.KEY_SOUND_PITCH_HZ -> prefs.soundPitchHz = value
+                    KeyboardPrefs.KEY_SOUND_DECAY_MS -> prefs.soundDecayMs = value
+                    KeyboardPrefs.KEY_SOUND_CLICK_NOISE -> prefs.soundClickNoise = value
+                    KeyboardPrefs.KEY_SOUND_PITCH_VARIANCE -> prefs.soundPitchVariance = value
+                    KeyboardPrefs.KEY_SOUND_ASSETS_REVISION -> prefs.soundAssetsRevision = value
+                    KeyboardPrefs.KEY_HAPTIC_DURATION_MS -> prefs.hapticDurationMs = value
                     KeyboardPrefs.KEY_DICT_REVISION -> prefs.dictRevision = value
                     KeyboardPrefs.KEY_HISTORY_REVISION -> prefs.historyRevision = value
                     KeyboardPrefs.KEY_PACKS_REVISION -> prefs.packsRevision = value
@@ -222,6 +268,9 @@ class PrefsProvider : ContentProvider() {
                     KeyboardPrefs.KEY_ACTIVE_LANGUAGE -> prefs.activeLanguageId = value
                     KeyboardPrefs.KEY_ENABLED_LANGUAGES -> prefs.enabledLanguages = value.split(",")
                     KeyboardPrefs.KEY_CUSTOM_CSS -> prefs.customCss = value
+                    KeyboardPrefs.KEY_SNIPPETS_JSON -> prefs.snippetsJson = value
+                    KeyboardPrefs.KEY_TOOLBAR_ORDER -> prefs.toolbarOrder = value
+                    KeyboardPrefs.KEY_CUSTOM_FONT_NAME -> prefs.customFontName = value
                     else -> prefs.prefs.edit().putString(key, value).apply()
                 }
                 ctx.contentResolver.notifyChange(CONTENT_URI, null)
@@ -348,6 +397,46 @@ class PrefsProvider : ContentProvider() {
                 val dictKey = arg?.trim()
                 val exists = !dictKey.isNullOrEmpty() && LanguagePackManager.hasPackDictionary(ctx, dictKey)
                 Bundle().apply { putBoolean(EXTRA_EXISTS, exists) }
+            }
+
+            METHOD_RESET_SECTION -> {
+                val section = arg?.trim()
+                if (!section.isNullOrEmpty()) {
+                    val prefs = KeyboardPrefs(ctx)
+                    prefs.resetSection(section)
+                    ctx.contentResolver.notifyChange(CONTENT_URI, null)
+                }
+                Bundle.EMPTY
+            }
+
+            METHOD_EXPORT_PROFILE -> {
+                val prefs = KeyboardPrefs(ctx)
+                val json = ProfileBundleCodec.export(prefs)
+                Bundle().apply { putString(EXTRA_VALUE, json) }
+            }
+
+            METHOD_IMPORT_PROFILE -> {
+                val json = extras?.getString(EXTRA_VALUE) ?: ""
+                val prefs = KeyboardPrefs(ctx)
+                val success = ProfileBundleCodec.import(prefs, json)
+                if (success) {
+                    ctx.contentResolver.notifyChange(CONTENT_URI, null)
+                }
+                Bundle().apply { putBoolean(EXTRA_VALUE, success) }
+            }
+
+            METHOD_BUMP_THEME_ASSETS_REVISION -> {
+                val prefs = KeyboardPrefs(ctx)
+                prefs.bumpThemeAssetsRevision()
+                ctx.contentResolver.notifyChange(CONTENT_URI, null)
+                Bundle().apply { putInt(EXTRA_VALUE, prefs.themeAssetsRevision) }
+            }
+
+            METHOD_BUMP_SOUND_ASSETS_REVISION -> {
+                val prefs = KeyboardPrefs(ctx)
+                prefs.bumpSoundAssetsRevision()
+                ctx.contentResolver.notifyChange(CONTENT_URI, null)
+                Bundle().apply { putInt(EXTRA_VALUE, prefs.soundAssetsRevision) }
             }
 
             else -> null

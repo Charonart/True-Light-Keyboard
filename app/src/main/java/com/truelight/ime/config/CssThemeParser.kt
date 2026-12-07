@@ -15,6 +15,13 @@ data class CssDiagnostic(
     val message: String
 )
 
+data class PerKeyCssOverride(
+    val bg: Int? = null,
+    val textColor: Int? = null,
+    val border: Int? = null,
+    val radiusDp: Float? = null
+)
+
 data class CssThemeOverrides(
     val bg: Int? = null,
     val bgGradient: CssGradient? = null,
@@ -40,7 +47,23 @@ data class CssThemeOverrides(
     val textOnAccent: Int? = null,
     val fontSizeSp: Float? = null,
     val fontWeight: String? = null,
-    val fontFamily: String? = null
+    val fontFamily: String? = null,
+    val enterBg: Int? = null,
+    val enterTextColor: Int? = null,
+    val shiftActiveBg: Int? = null,
+    val backspaceBg: Int? = null,
+    val numberRowBg: Int? = null,
+    val suggestPillBg: Int? = null,
+    val suggestPillBorder: Int? = null,
+    val suggestTextColor: Int? = null,
+    val rippleColor: Int? = null,
+    val popupRadiusDp: Float? = null,
+    val popupBorder: Int? = null,
+    val subtextSizeSp: Float? = null,
+    val spaceLabel: String? = null,
+    val keyLabelCase: String? = null,
+    val textShadowDp: Float? = null,
+    val perKeyOverrides: Map<String, PerKeyCssOverride> = emptyMap()
 )
 
 data class CssParseResult(
@@ -110,7 +133,24 @@ object CssThemeParser {
         var fontSizeSp: Float? = null
         var fontWeight: String? = null
         var fontFamily: String? = null
+        var enterBg: Int? = null
+        var enterTextColor: Int? = null
+        var shiftActiveBg: Int? = null
+        var backspaceBg: Int? = null
+        var numberRowBg: Int? = null
+        var suggestPillBg: Int? = null
+        var suggestPillBorder: Int? = null
+        var suggestTextColor: Int? = null
+        var rippleColor: Int? = null
+        var popupRadiusDp: Float? = null
+        var popupBorder: Int? = null
+        var subtextSizeSp: Float? = null
+        var spaceLabel: String? = null
+        var keyLabelCase: String? = null
+        var textShadowDp: Float? = null
+        val perKeyMap = LinkedHashMap<String, PerKeyCssOverride>()
 
+        var activePerKeyToken: String? = null
         val len = cleaned.length
         var start = 0
         var lineAtStart = 1
@@ -122,7 +162,10 @@ object CssThemeParser {
             }
             val delimiter = if (end < len) cleaned[end] else '\u0000'
 
-            if (end > start && delimiter != '{') {
+            if (delimiter == '{') {
+                val selector = cleaned.substring(start, end).trim()
+                activePerKeyToken = parsePerKeySelector(selector)
+            } else if (end > start) {
                 // Advance to first non-whitespace char to determine exact line of declaration
                 var firstNonWs = start
                 var declLine = lineAtStart
@@ -144,85 +187,145 @@ object CssThemeParser {
                             if (value.isEmpty()) {
                                 warnings.add(CssDiagnostic(declLine, key, "Empty value for '$key'"))
                             } else {
-                                when (key) {
-                                    "bg", "background" -> {
-                                        val grad = parseGradient(value)
-                                        if (grad != null) {
-                                            bgGradient = grad
-                                            bg = null
+                                val targetToken = activePerKeyToken
+                                if (targetToken != null) {
+                                    val prev = perKeyMap[targetToken] ?: PerKeyCssOverride()
+                                    when (key) {
+                                        "bg", "background", "key-bg" -> parseColor(value)?.let {
+                                            perKeyMap[targetToken] = prev.copy(bg = it)
                                             appliedCount++
-                                        } else {
-                                            val color = parseColor(value)
-                                            if (color != null) {
-                                                bg = color
-                                                bgGradient = null
+                                        } ?: warnings.add(CssDiagnostic(declLine, key, "Invalid color: '$value'"))
+                                        "text-color", "color" -> parseColor(value)?.let {
+                                            perKeyMap[targetToken] = prev.copy(textColor = it)
+                                            appliedCount++
+                                        } ?: warnings.add(CssDiagnostic(declLine, key, "Invalid color: '$value'"))
+                                        "border", "key-border" -> parseColor(value)?.let {
+                                            perKeyMap[targetToken] = prev.copy(border = it)
+                                            appliedCount++
+                                        } ?: warnings.add(CssDiagnostic(declLine, key, "Invalid color: '$value'"))
+                                        "radius", "key-radius" -> parseNonNegFloat(value)?.let {
+                                            perKeyMap[targetToken] = prev.copy(radiusDp = it)
+                                            appliedCount++
+                                        } ?: warnings.add(CssDiagnostic(declLine, key, "Invalid dimension: '$value'"))
+                                        else -> warnings.add(CssDiagnostic(declLine, key, "Unknown per-key property '$key'"))
+                                    }
+                                } else {
+                                    when (key) {
+                                        "bg", "background" -> {
+                                            val grad = parseGradient(value)
+                                            if (grad != null) {
+                                                bgGradient = grad
+                                                bg = null
                                                 appliedCount++
                                             } else {
-                                                warnings.add(CssDiagnostic(declLine, key, "Invalid color or gradient: '$value'"))
+                                                val color = parseColor(value)
+                                                if (color != null) {
+                                                    bg = color
+                                                    bgGradient = null
+                                                    appliedCount++
+                                                } else {
+                                                    warnings.add(CssDiagnostic(declLine, key, "Invalid color or gradient: '$value'"))
+                                                }
                                             }
                                         }
-                                    }
-                                    "bg-gradient" -> {
-                                        val grad = parseGradient(value)
-                                        if (grad != null) {
-                                            bgGradient = grad
-                                            appliedCount++
-                                        } else {
-                                            warnings.add(CssDiagnostic(declLine, key, "Invalid gradient: '$value'"))
+                                        "bg-gradient" -> {
+                                            val grad = parseGradient(value)
+                                            if (grad != null) {
+                                                bgGradient = grad
+                                                appliedCount++
+                                            } else {
+                                                warnings.add(CssDiagnostic(declLine, key, "Invalid gradient: '$value'"))
+                                            }
                                         }
+                                        "strip-bg" -> parseColor(value)?.let { stripBg = it; appliedCount++ }
+                                            ?: warnings.add(CssDiagnostic(declLine, key, "Invalid color: '$value'"))
+                                        "strip-divider" -> parseColor(value)?.let { stripDivider = it; appliedCount++ }
+                                            ?: warnings.add(CssDiagnostic(declLine, key, "Invalid color: '$value'"))
+                                        "key-bg" -> parseColor(value)?.let { keyBg = it; appliedCount++ }
+                                            ?: warnings.add(CssDiagnostic(declLine, key, "Invalid color: '$value'"))
+                                        "key-special-bg" -> parseColor(value)?.let { keySpecialBg = it; appliedCount++ }
+                                            ?: warnings.add(CssDiagnostic(declLine, key, "Invalid color: '$value'"))
+                                        "key-pressed-bg" -> parseColor(value)?.let { keyPressedBg = it; appliedCount++ }
+                                            ?: warnings.add(CssDiagnostic(declLine, key, "Invalid color: '$value'"))
+                                        "space-bg" -> parseColor(value)?.let { spaceBg = it; appliedCount++ }
+                                            ?: warnings.add(CssDiagnostic(declLine, key, "Invalid color: '$value'"))
+                                        "popup-bg" -> parseColor(value)?.let { popupBg = it; appliedCount++ }
+                                            ?: warnings.add(CssDiagnostic(declLine, key, "Invalid color: '$value'"))
+                                        "popup-text-color" -> parseColor(value)?.let { popupTextColor = it; appliedCount++ }
+                                            ?: warnings.add(CssDiagnostic(declLine, key, "Invalid color: '$value'"))
+                                        "key-border" -> parseColor(value)?.let { keyBorder = it; appliedCount++ }
+                                            ?: warnings.add(CssDiagnostic(declLine, key, "Invalid color: '$value'"))
+                                        "key-border-width" -> parseNonNegFloat(value)?.let { keyBorderWidthDp = it; appliedCount++ }
+                                            ?: warnings.add(CssDiagnostic(declLine, key, "Invalid dimension: '$value'"))
+                                        "key-radius" -> parseNonNegFloat(value)?.let { keyRadiusDp = it; appliedCount++ }
+                                            ?: warnings.add(CssDiagnostic(declLine, key, "Invalid dimension: '$value'"))
+                                        "key-gap-h" -> parseNonNegFloat(value)?.let { keyGapHDp = it; appliedCount++ }
+                                            ?: warnings.add(CssDiagnostic(declLine, key, "Invalid dimension: '$value'"))
+                                        "key-gap-v" -> parseNonNegFloat(value)?.let { keyGapVDp = it; appliedCount++ }
+                                            ?: warnings.add(CssDiagnostic(declLine, key, "Invalid dimension: '$value'"))
+                                        "key-shadow" -> parseNonNegFloat(value)?.let { keyShadowDp = it; appliedCount++ }
+                                            ?: warnings.add(CssDiagnostic(declLine, key, "Invalid dimension: '$value'"))
+                                        "key-shadow-color" -> parseColor(value)?.let { keyShadowColor = it; appliedCount++ }
+                                            ?: warnings.add(CssDiagnostic(declLine, key, "Invalid color: '$value'"))
+                                        "key-opacity" -> parseOpacity(value)?.let { keyOpacity = it; appliedCount++ }
+                                            ?: warnings.add(CssDiagnostic(declLine, key, "Invalid opacity (expected 0.2..1.0 or 20%..100%): '$value'"))
+                                        "text-color" -> parseColor(value)?.let { textColor = it; appliedCount++ }
+                                            ?: warnings.add(CssDiagnostic(declLine, key, "Invalid color: '$value'"))
+                                        "subtext-color" -> parseColor(value)?.let { subtextColor = it; appliedCount++ }
+                                            ?: warnings.add(CssDiagnostic(declLine, key, "Invalid color: '$value'"))
+                                        "accent" -> parseColor(value)?.let { accent = it; appliedCount++ }
+                                            ?: warnings.add(CssDiagnostic(declLine, key, "Invalid color: '$value'"))
+                                        "text-on-accent" -> parseColor(value)?.let { textOnAccent = it; appliedCount++ }
+                                            ?: warnings.add(CssDiagnostic(declLine, key, "Invalid color: '$value'"))
+                                        "font-size" -> parsePositiveFloat(value)?.let { fontSizeSp = it; appliedCount++ }
+                                            ?: warnings.add(CssDiagnostic(declLine, key, "Invalid font size: '$value'"))
+                                        "font-weight" -> parseFontWeight(value)?.let { fontWeight = it; appliedCount++ }
+                                            ?: warnings.add(CssDiagnostic(declLine, key, "Invalid font weight (expected normal, medium, or bold): '$value'"))
+                                        "font-family" -> parseFontFamily(value)?.let { fontFamily = it; appliedCount++ }
+                                            ?: warnings.add(CssDiagnostic(declLine, key, "Invalid font family (expected sans, mono, or serif): '$value'"))
+                                        "enter-bg" -> parseColor(value)?.let { enterBg = it; appliedCount++ }
+                                            ?: warnings.add(CssDiagnostic(declLine, key, "Invalid color: '$value'"))
+                                        "enter-text-color" -> parseColor(value)?.let { enterTextColor = it; appliedCount++ }
+                                            ?: warnings.add(CssDiagnostic(declLine, key, "Invalid color: '$value'"))
+                                        "shift-active-bg" -> parseColor(value)?.let { shiftActiveBg = it; appliedCount++ }
+                                            ?: warnings.add(CssDiagnostic(declLine, key, "Invalid color: '$value'"))
+                                        "backspace-bg" -> parseColor(value)?.let { backspaceBg = it; appliedCount++ }
+                                            ?: warnings.add(CssDiagnostic(declLine, key, "Invalid color: '$value'"))
+                                        "number-row-bg" -> parseColor(value)?.let { numberRowBg = it; appliedCount++ }
+                                            ?: warnings.add(CssDiagnostic(declLine, key, "Invalid color: '$value'"))
+                                        "suggest-pill-bg" -> parseColor(value)?.let { suggestPillBg = it; appliedCount++ }
+                                            ?: warnings.add(CssDiagnostic(declLine, key, "Invalid color: '$value'"))
+                                        "suggest-pill-border" -> parseColor(value)?.let { suggestPillBorder = it; appliedCount++ }
+                                            ?: warnings.add(CssDiagnostic(declLine, key, "Invalid color: '$value'"))
+                                        "suggest-text-color" -> parseColor(value)?.let { suggestTextColor = it; appliedCount++ }
+                                            ?: warnings.add(CssDiagnostic(declLine, key, "Invalid color: '$value'"))
+                                        "ripple-color" -> parseColor(value)?.let { rippleColor = it; appliedCount++ }
+                                            ?: warnings.add(CssDiagnostic(declLine, key, "Invalid color: '$value'"))
+                                        "popup-radius" -> parseNonNegFloat(value)?.let { popupRadiusDp = it; appliedCount++ }
+                                            ?: warnings.add(CssDiagnostic(declLine, key, "Invalid dimension: '$value'"))
+                                        "popup-border" -> parseColor(value)?.let { popupBorder = it; appliedCount++ }
+                                            ?: warnings.add(CssDiagnostic(declLine, key, "Invalid color: '$value'"))
+                                        "subtext-size" -> parsePositiveFloat(value)?.let { subtextSizeSp = it; appliedCount++ }
+                                            ?: warnings.add(CssDiagnostic(declLine, key, "Invalid font size: '$value'"))
+                                        "space-label" -> {
+                                            spaceLabel = unquoteString(value)
+                                            appliedCount++
+                                        }
+                                        "key-label-case" -> parseKeyLabelCase(value)?.let { keyLabelCase = it; appliedCount++ }
+                                            ?: warnings.add(CssDiagnostic(declLine, key, "Invalid key label case (expected auto, lower, or upper): '$value'"))
+                                        "text-shadow" -> parseNonNegFloat(value)?.let { textShadowDp = it; appliedCount++ }
+                                            ?: warnings.add(CssDiagnostic(declLine, key, "Invalid dimension: '$value'"))
+                                        else -> warnings.add(CssDiagnostic(declLine, key, "Unknown property '$key'"))
                                     }
-                                    "strip-bg" -> parseColor(value)?.let { stripBg = it; appliedCount++ }
-                                        ?: warnings.add(CssDiagnostic(declLine, key, "Invalid color: '$value'"))
-                                    "strip-divider" -> parseColor(value)?.let { stripDivider = it; appliedCount++ }
-                                        ?: warnings.add(CssDiagnostic(declLine, key, "Invalid color: '$value'"))
-                                    "key-bg" -> parseColor(value)?.let { keyBg = it; appliedCount++ }
-                                        ?: warnings.add(CssDiagnostic(declLine, key, "Invalid color: '$value'"))
-                                    "key-special-bg" -> parseColor(value)?.let { keySpecialBg = it; appliedCount++ }
-                                        ?: warnings.add(CssDiagnostic(declLine, key, "Invalid color: '$value'"))
-                                    "key-pressed-bg" -> parseColor(value)?.let { keyPressedBg = it; appliedCount++ }
-                                        ?: warnings.add(CssDiagnostic(declLine, key, "Invalid color: '$value'"))
-                                    "space-bg" -> parseColor(value)?.let { spaceBg = it; appliedCount++ }
-                                        ?: warnings.add(CssDiagnostic(declLine, key, "Invalid color: '$value'"))
-                                    "popup-bg" -> parseColor(value)?.let { popupBg = it; appliedCount++ }
-                                        ?: warnings.add(CssDiagnostic(declLine, key, "Invalid color: '$value'"))
-                                    "popup-text-color" -> parseColor(value)?.let { popupTextColor = it; appliedCount++ }
-                                        ?: warnings.add(CssDiagnostic(declLine, key, "Invalid color: '$value'"))
-                                    "key-border" -> parseColor(value)?.let { keyBorder = it; appliedCount++ }
-                                        ?: warnings.add(CssDiagnostic(declLine, key, "Invalid color: '$value'"))
-                                    "key-border-width" -> parseNonNegFloat(value)?.let { keyBorderWidthDp = it; appliedCount++ }
-                                        ?: warnings.add(CssDiagnostic(declLine, key, "Invalid dimension: '$value'"))
-                                    "key-radius" -> parseNonNegFloat(value)?.let { keyRadiusDp = it; appliedCount++ }
-                                        ?: warnings.add(CssDiagnostic(declLine, key, "Invalid dimension: '$value'"))
-                                    "key-gap-h" -> parseNonNegFloat(value)?.let { keyGapHDp = it; appliedCount++ }
-                                        ?: warnings.add(CssDiagnostic(declLine, key, "Invalid dimension: '$value'"))
-                                    "key-gap-v" -> parseNonNegFloat(value)?.let { keyGapVDp = it; appliedCount++ }
-                                        ?: warnings.add(CssDiagnostic(declLine, key, "Invalid dimension: '$value'"))
-                                    "key-shadow" -> parseNonNegFloat(value)?.let { keyShadowDp = it; appliedCount++ }
-                                        ?: warnings.add(CssDiagnostic(declLine, key, "Invalid dimension: '$value'"))
-                                    "key-shadow-color" -> parseColor(value)?.let { keyShadowColor = it; appliedCount++ }
-                                        ?: warnings.add(CssDiagnostic(declLine, key, "Invalid color: '$value'"))
-                                    "key-opacity" -> parseOpacity(value)?.let { keyOpacity = it; appliedCount++ }
-                                        ?: warnings.add(CssDiagnostic(declLine, key, "Invalid opacity (expected 0.2..1.0 or 20%..100%): '$value'"))
-                                    "text-color" -> parseColor(value)?.let { textColor = it; appliedCount++ }
-                                        ?: warnings.add(CssDiagnostic(declLine, key, "Invalid color: '$value'"))
-                                    "subtext-color" -> parseColor(value)?.let { subtextColor = it; appliedCount++ }
-                                        ?: warnings.add(CssDiagnostic(declLine, key, "Invalid color: '$value'"))
-                                    "accent" -> parseColor(value)?.let { accent = it; appliedCount++ }
-                                        ?: warnings.add(CssDiagnostic(declLine, key, "Invalid color: '$value'"))
-                                    "text-on-accent" -> parseColor(value)?.let { textOnAccent = it; appliedCount++ }
-                                        ?: warnings.add(CssDiagnostic(declLine, key, "Invalid color: '$value'"))
-                                    "font-size" -> parsePositiveFloat(value)?.let { fontSizeSp = it; appliedCount++ }
-                                        ?: warnings.add(CssDiagnostic(declLine, key, "Invalid font size: '$value'"))
-                                    "font-weight" -> parseFontWeight(value)?.let { fontWeight = it; appliedCount++ }
-                                        ?: warnings.add(CssDiagnostic(declLine, key, "Invalid font weight (expected normal, medium, or bold): '$value'"))
-                                    "font-family" -> parseFontFamily(value)?.let { fontFamily = it; appliedCount++ }
-                                        ?: warnings.add(CssDiagnostic(declLine, key, "Invalid font family (expected sans, mono, or serif): '$value'"))
-                                    else -> warnings.add(CssDiagnostic(declLine, key, "Unknown property '$key'"))
                                 }
                             }
                         }
                     }
                 }
+            }
+
+            if (delimiter == '}') {
+                activePerKeyToken = null
             }
 
             // Count newlines through end (inclusive of delimiter if not EOF)
@@ -258,7 +361,23 @@ object CssThemeParser {
             textOnAccent = textOnAccent,
             fontSizeSp = fontSizeSp,
             fontWeight = fontWeight,
-            fontFamily = fontFamily
+            fontFamily = fontFamily,
+            enterBg = enterBg,
+            enterTextColor = enterTextColor,
+            shiftActiveBg = shiftActiveBg,
+            backspaceBg = backspaceBg,
+            numberRowBg = numberRowBg,
+            suggestPillBg = suggestPillBg,
+            suggestPillBorder = suggestPillBorder,
+            suggestTextColor = suggestTextColor,
+            rippleColor = rippleColor,
+            popupRadiusDp = popupRadiusDp,
+            popupBorder = popupBorder,
+            subtextSizeSp = subtextSizeSp,
+            spaceLabel = spaceLabel,
+            keyLabelCase = keyLabelCase,
+            textShadowDp = textShadowDp,
+            perKeyOverrides = if (perKeyMap.isEmpty()) emptyMap() else perKeyMap
         )
         return CssParseResult(overrides, appliedCount, warnings)
     }
@@ -305,7 +424,31 @@ object CssThemeParser {
         overrides.fontSizeSp?.let { sb.append("  font-size: ").append(formatFloat(it)).append("sp;\n") }
         overrides.fontWeight?.let { sb.append("  font-weight: ").append(it).append(";\n") }
         overrides.fontFamily?.let { sb.append("  font-family: ").append(it).append(";\n") }
+        overrides.enterBg?.let { sb.append("  enter-bg: ").append(formatHexColor(it)).append(";\n") }
+        overrides.enterTextColor?.let { sb.append("  enter-text-color: ").append(formatHexColor(it)).append(";\n") }
+        overrides.shiftActiveBg?.let { sb.append("  shift-active-bg: ").append(formatHexColor(it)).append(";\n") }
+        overrides.backspaceBg?.let { sb.append("  backspace-bg: ").append(formatHexColor(it)).append(";\n") }
+        overrides.numberRowBg?.let { sb.append("  number-row-bg: ").append(formatHexColor(it)).append(";\n") }
+        overrides.suggestPillBg?.let { sb.append("  suggest-pill-bg: ").append(formatHexColor(it)).append(";\n") }
+        overrides.suggestPillBorder?.let { sb.append("  suggest-pill-border: ").append(formatHexColor(it)).append(";\n") }
+        overrides.suggestTextColor?.let { sb.append("  suggest-text-color: ").append(formatHexColor(it)).append(";\n") }
+        overrides.rippleColor?.let { sb.append("  ripple-color: ").append(formatHexColor(it)).append(";\n") }
+        overrides.popupRadiusDp?.let { sb.append("  popup-radius: ").append(formatFloat(it)).append("dp;\n") }
+        overrides.popupBorder?.let { sb.append("  popup-border: ").append(formatHexColor(it)).append(";\n") }
+        overrides.subtextSizeSp?.let { sb.append("  subtext-size: ").append(formatFloat(it)).append("sp;\n") }
+        overrides.spaceLabel?.let { sb.append("  space-label: \"").append(it).append("\";\n") }
+        overrides.keyLabelCase?.let { sb.append("  key-label-case: ").append(it).append(";\n") }
+        overrides.textShadowDp?.let { sb.append("  text-shadow: ").append(formatFloat(it)).append("dp;\n") }
         sb.append('}')
+        for ((token, rule) in overrides.perKeyOverrides) {
+            if (rule.bg == null && rule.textColor == null && rule.border == null && rule.radiusDp == null) continue
+            sb.append("\nkey[").append(token).append("] {\n")
+            rule.bg?.let { sb.append("  bg: ").append(formatHexColor(it)).append(";\n") }
+            rule.textColor?.let { sb.append("  text-color: ").append(formatHexColor(it)).append(";\n") }
+            rule.border?.let { sb.append("  border: ").append(formatHexColor(it)).append(";\n") }
+            rule.radiusDp?.let { sb.append("  radius: ").append(formatFloat(it)).append("dp;\n") }
+            sb.append('}')
+        }
         return sb.toString()
     }
 
@@ -493,6 +636,40 @@ object CssThemeParser {
         "mono" -> "mono"
         "serif" -> "serif"
         else -> null
+    }
+
+    private fun parseKeyLabelCase(raw: String): String? = when (raw.trim().lowercase(Locale.ROOT)) {
+        "auto" -> "auto"
+        "lower" -> "lower"
+        "upper" -> "upper"
+        else -> null
+    }
+
+    private fun unquoteString(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.length >= 2) {
+            val first = trimmed[0]
+            val last = trimmed[trimmed.length - 1]
+            if ((first == '"' && last == '"') || (first == '\'' && last == '\'')) {
+                return trimmed.substring(1, trimmed.length - 1)
+            }
+        }
+        return trimmed
+    }
+
+    private fun parsePerKeySelector(selector: String): String? {
+        val trimmed = selector.trim()
+        val openBracket = trimmed.indexOf('[')
+        val closeBracket = trimmed.lastIndexOf(']')
+        if (openBracket <= 0 || closeBracket <= openBracket + 1) return null
+        val prefix = trimmed.substring(0, openBracket).trim().lowercase(Locale.ROOT)
+        if (prefix != "key") return null
+        val tail = trimmed.substring(closeBracket + 1).trim()
+        if (tail.isNotEmpty()) return null
+        val token = unquoteString(trimmed.substring(openBracket + 1, closeBracket))
+            .trim()
+            .lowercase(Locale.ROOT)
+        return if (token.isNotEmpty()) token else null
     }
 
     private fun hexDigit(c: Char): Int = when (c) {

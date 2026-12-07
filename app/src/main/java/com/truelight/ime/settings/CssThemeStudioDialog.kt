@@ -1,21 +1,27 @@
 package com.truelight.ime.settings
 
+import android.annotation.SuppressLint
 import android.app.Dialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.OpenableColumns
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
@@ -38,13 +44,16 @@ import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.slider.Slider
 import com.truelight.ime.R
 import com.truelight.ime.config.CssDiagnostic
 import com.truelight.ime.config.CssGradient
 import com.truelight.ime.config.CssThemeOverrides
 import com.truelight.ime.config.CssThemeParser
+import com.truelight.ime.config.KeyboardPrefs
 import com.truelight.ime.config.RemotePrefsClient
+import com.truelight.ime.config.ThemeAssetStore
 import com.truelight.ime.lang.LanguageRegistry
 import com.truelight.ime.ui.KeyModel
 import com.truelight.ime.ui.KeyboardLayout
@@ -343,6 +352,9 @@ object CssThemeStudioDialog {
 
     private val QUICK_INSERT_SNIPPETS: List<Pair<String, String>> = listOf(
         "linear-gradient" to "  bg: linear-gradient(135deg, #1A1B26, #24283B);\n",
+        "+ enter-bg" to "  enter-bg: #4F8CFF;\n  enter-text-color: #FFFFFF;\n",
+        "+ space-label" to "  space-label: \"True Light\";\n",
+        "+ key[enter]" to "\nkey[enter] {\n  bg: #FF5555;\n  text-color: #FFFFFF;\n  radius: 18dp;\n}\n",
         "key-opacity" to "  key-opacity: 0.85;\n",
         "space-bg" to "  space-bg: #262A35;\n",
         "popup-bg" to "  popup-bg: #3B4252;\n",
@@ -352,8 +364,13 @@ object CssThemeStudioDialog {
         "rgba(...)" to "rgba(255, 255, 255, 0.22)"
     )
 
-    fun show(activity: AppCompatActivity, remotePrefs: RemotePrefsClient, onApplied: () -> Unit) {
-        val studio = StudioController(activity, remotePrefs, onApplied)
+    fun show(
+        activity: AppCompatActivity,
+        remotePrefs: RemotePrefsClient,
+        onPickFile: ((mimeType: String, onPicked: (Uri) -> Unit) -> Unit)? = null,
+        onApplied: () -> Unit
+    ) {
+        val studio = StudioController(activity, remotePrefs, onPickFile, onApplied)
         studio.show()
     }
 
@@ -364,6 +381,7 @@ object CssThemeStudioDialog {
     private class StudioController(
         private val activity: AppCompatActivity,
         private val remotePrefs: RemotePrefsClient,
+        private val onPickFile: ((mimeType: String, onPicked: (Uri) -> Unit) -> Unit)?,
         private val onApplied: () -> Unit
     ) {
         private val density = activity.resources.displayMetrics.density
@@ -450,14 +468,31 @@ object CssThemeStudioDialog {
         private var latestAppliedCount: Int = 0
         private var isSyncing: Boolean = false
         private var selectedPresetIndex: Int = -1
-        private var activeTabIndex: Int = 0 // 0 = Visual, 1 = CSS Code
+        private var activeTabIndex: Int = 0 // 0 = Visual, 1 = Images & Font, 2 = CSS Code
 
         private lateinit var dialog: Dialog
         private lateinit var previewView: LiveKeyboardPreviewView
         private lateinit var presetCards: Array<MaterialCardView>
         private lateinit var tabSegments: Array<TextView>
         private lateinit var visualTabContainer: View
+        private lateinit var mediaTabContainer: View
         private lateinit var codeTabContainer: View
+
+        // Images & Font tab controls
+        private lateinit var switchBgImageEnabled: MaterialSwitch
+        private lateinit var bgImageStatusChip: TextView
+        private lateinit var bgBlurChip: TextView
+        private lateinit var bgBlurSlider: Slider
+        private lateinit var bgDimChip: TextView
+        private lateinit var bgDimSlider: Slider
+        private lateinit var keyImageDimChip: TextView
+        private lateinit var keyImageDimSlider: Slider
+        private val groupImageStatusViews = HashMap<String, TextView>(4)
+        private val groupImageClearBtns = HashMap<String, TextView>(4)
+        private lateinit var perKeyTokenInput: EditText
+        private lateinit var perKeyActiveTokensView: TextView
+        private lateinit var customFontNameView: TextView
+        private lateinit var btnResetFont: TextView
 
         // Background mode controls
         private lateinit var bgModeSegments: Array<TextView>
@@ -547,6 +582,8 @@ object CssThemeStudioDialog {
             }
 
             syncAllFromCss(currentCss, updateCodeText = true, highlightToken = null)
+            refreshMediaTabUi()
+            refreshPreviewMediaAssets()
             dialog.show()
         }
 
@@ -590,7 +627,7 @@ object CssThemeStudioDialog {
             // 3. Curated 8 Designer Presets Strip
             root.addView(buildPresetsStrip())
 
-            // 4. 2-Tab Segmented Selector (Visual | CSS Code)
+            // 4. 3-Tab Segmented Selector (Visual | Images & Font | CSS Code)
             root.addView(buildEditorTabBar())
 
             // 5. Tab Content Frame
@@ -598,8 +635,10 @@ object CssThemeStudioDialog {
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
             }
             visualTabContainer = buildVisualTab()
+            mediaTabContainer = buildImagesAndFontTab()
             codeTabContainer = buildCodeTab()
             contentFrame.addView(visualTabContainer)
+            contentFrame.addView(mediaTabContainer)
             contentFrame.addView(codeTabContainer)
             root.addView(contentFrame)
 
@@ -830,7 +869,7 @@ object CssThemeStudioDialog {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(12), dp(2), dp(12), dp(6))
             }
-            val (segView, segs) = createSegmentedControl(arrayOf("Visual", "CSS Code")) { idx ->
+            val (segView, segs) = createSegmentedControl(arrayOf("Visual", "Images & Font", "CSS Code")) { idx ->
                 selectEditorTab(idx)
             }
             tabSegments = segs
@@ -839,10 +878,616 @@ object CssThemeStudioDialog {
         }
 
         private fun selectEditorTab(idx: Int) {
-            activeTabIndex = idx.coerceIn(0, 1)
+            activeTabIndex = idx.coerceIn(0, 2)
             updateSegmentedControl(tabSegments, activeTabIndex)
             visualTabContainer.visibility = if (activeTabIndex == 0) View.VISIBLE else View.GONE
-            codeTabContainer.visibility = if (activeTabIndex == 1) View.VISIBLE else View.GONE
+            mediaTabContainer.visibility = if (activeTabIndex == 1) View.VISIBLE else View.GONE
+            codeTabContainer.visibility = if (activeTabIndex == 2) View.VISIBLE else View.GONE
+        }
+
+        // =====================================================================
+        // TAB 2 — IMAGES & FONT (RGB_565 BACKDROP, PER-GROUP, PER-KEY, .TTF/.OTF)
+        // =====================================================================
+
+        private fun buildImagesAndFontTab(): View {
+            val scroll = NestedScrollView(activity).apply {
+                isVerticalScrollBarEnabled = false
+                layoutParams = FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            }
+            val col = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(12), dp(4), dp(12), dp(24))
+            }
+
+            // Card 1: Keyboard Backdrop Image
+            val (bgCard, bgBody) = createSectionCard(
+                title = "Keyboard Backdrop Image",
+                subtitle = "Compiled to RGB_565 WebP (0 KB standby RAM)"
+            )
+
+            val bgToggleRow = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(8), 0, dp(4))
+            }
+            bgToggleRow.addView(TextView(activity).apply {
+                text = "Enable backdrop image"
+                textSize = 14f
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                setTextColor(colOnSurface)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            switchBgImageEnabled = MaterialSwitch(activity).apply {
+                setOnCheckedChangeListener { _, isChecked ->
+                    if (!isSyncing) {
+                        remotePrefs.bgImageEnabled = isChecked
+                        remotePrefs.bumpThemeAssetsRevision()
+                        refreshPreviewMediaAssets()
+                        onApplied()
+                    }
+                }
+            }
+            bgToggleRow.addView(switchBgImageEnabled)
+            bgBody.addView(bgToggleRow)
+
+            val bgBtnRow = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(6), 0, dp(8))
+            }
+            bgImageStatusChip = TextView(activity).apply {
+                textSize = 11.5f
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                setPadding(dp(10), dp(5), dp(10), dp(5))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(8) }
+            }
+            val btnPickBg = TextView(activity).apply {
+                text = "Pick Photo"
+                textSize = 12.5f
+                gravity = Gravity.CENTER
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                setTextColor(colOnPrimaryContainer)
+                background = pillBg(colPrimaryContainer, 12)
+                setPadding(dp(14), dp(8), dp(14), dp(8))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dp(8)
+                }
+                setOnClickListener {
+                    pickFileWithCheck("image/*") { uri ->
+                        val ok = ThemeAssetStore.saveImageFromUri(
+                            activity,
+                            uri,
+                            ThemeAssetStore.SLOT_BG,
+                            remotePrefs.bgImageBlurDp
+                        )
+                        if (ok) {
+                            remotePrefs.bgImageEnabled = true
+                            remotePrefs.bumpThemeAssetsRevision()
+                            refreshMediaTabUi()
+                            refreshPreviewMediaAssets()
+                            onApplied()
+                            Toast.makeText(activity, "Backdrop image saved", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(activity, "Could not decode image", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            }
+            val btnResetBg = TextView(activity).apply {
+                text = "Reset"
+                textSize = 12.5f
+                gravity = Gravity.CENTER
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                setTextColor(colOnSurfaceVariant)
+                background = pillBg(colSurfaceContainer, 12, colOutlineVariant)
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+                setOnClickListener {
+                    ThemeAssetStore.deleteImage(activity, ThemeAssetStore.SLOT_BG)
+                    remotePrefs.bgImageEnabled = false
+                    remotePrefs.bgImageBlurDp = 0
+                    remotePrefs.bgImageDim = 35
+                    remotePrefs.bumpThemeAssetsRevision()
+                    refreshMediaTabUi()
+                    refreshPreviewMediaAssets()
+                    onApplied()
+                    Toast.makeText(activity, "Backdrop image reset", Toast.LENGTH_SHORT).show()
+                }
+            }
+            bgBtnRow.addView(bgImageStatusChip)
+            bgBtnRow.addView(btnPickBg)
+            bgBtnRow.addView(btnResetBg)
+            bgBody.addView(bgBtnRow)
+
+            // Blur slider (0..25dp)
+            val blurHeader = createMediaSliderHeader("Backdrop blur", "0 dp")
+            bgBlurChip = blurHeader.second
+            bgBody.addView(blurHeader.first)
+            bgBlurSlider = Slider(activity).apply {
+                valueFrom = 0f
+                valueTo = 25f
+                stepSize = 1f
+                value = remotePrefs.bgImageBlurDp.coerceIn(0, 25).toFloat()
+                addOnChangeListener { _, v, _ ->
+                    bgBlurChip.text = "${v.roundToInt()} dp"
+                }
+                addOnSliderTouchListener(@SuppressLint("RestrictedApi") object : Slider.OnSliderTouchListener {
+                    override fun onStartTrackingTouch(slider: Slider) = Unit
+                    override fun onStopTrackingTouch(slider: Slider) {
+                        if (!isSyncing) {
+                            val blur = slider.value.roundToInt()
+                            remotePrefs.bgImageBlurDp = blur
+                            if (ThemeAssetStore.hasImage(activity, ThemeAssetStore.SLOT_BG)) {
+                                ThemeAssetStore.reblurBgImage(activity, blur)
+                            }
+                            remotePrefs.bumpThemeAssetsRevision()
+                            refreshPreviewMediaAssets()
+                            onApplied()
+                        }
+                    }
+                })
+            }
+            bgBody.addView(bgBlurSlider)
+
+            // Dim slider (0..90%)
+            val dimHeader = createMediaSliderHeader("Backdrop dim", "35%")
+            bgDimChip = dimHeader.second
+            bgBody.addView(dimHeader.first)
+            bgDimSlider = Slider(activity).apply {
+                valueFrom = 0f
+                valueTo = 90f
+                stepSize = 5f
+                value = (remotePrefs.bgImageDim.coerceIn(0, 90) / 5 * 5).toFloat()
+                addOnChangeListener { _, v, fromUser ->
+                    val pct = v.roundToInt()
+                    bgDimChip.text = "${pct}%"
+                    if (fromUser && !isSyncing) {
+                        remotePrefs.bgImageDim = pct
+                        refreshPreviewMediaAssets()
+                    }
+                }
+                addOnSliderTouchListener(@SuppressLint("RestrictedApi") object : Slider.OnSliderTouchListener {
+                    override fun onStartTrackingTouch(slider: Slider) = Unit
+                    override fun onStopTrackingTouch(slider: Slider) {
+                        if (!isSyncing) {
+                            remotePrefs.bumpThemeAssetsRevision()
+                            onApplied()
+                        }
+                    }
+                })
+            }
+            bgBody.addView(bgDimSlider)
+            col.addView(bgCard)
+
+            // Card 2: Per-Group Key Images
+            val (groupCard, groupBody) = createSectionCard(
+                title = "Per-Group Key Images",
+                subtitle = "Assign custom textures to Keycap, Special, Spacebar, or Enter groups"
+            )
+            val groupSlots = listOf(
+                "Keycap" to ThemeAssetStore.SLOT_KEY,
+                "Special Keys" to ThemeAssetStore.SLOT_SPECIAL,
+                "Spacebar" to ThemeAssetStore.SLOT_SPACE,
+                "Enter" to ThemeAssetStore.SLOT_ENTER
+            )
+            for ((label, slot) in groupSlots) {
+                val row = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(0, dp(7), 0, dp(7))
+                }
+                val nameCol = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                nameCol.addView(TextView(activity).apply {
+                    text = label
+                    textSize = 13.5f
+                    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                    setTextColor(colOnSurface)
+                })
+                val statusView = TextView(activity).apply {
+                    textSize = 11.5f
+                    setTextColor(colOnSurfaceVariant)
+                }
+                groupImageStatusViews[slot] = statusView
+                nameCol.addView(statusView)
+
+                val btnPick = TextView(activity).apply {
+                    text = "Pick"
+                    textSize = 12f
+                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                    setTextColor(colOnPrimaryContainer)
+                    background = pillBg(colPrimaryContainer, 10)
+                    setPadding(dp(12), dp(6), dp(12), dp(6))
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { marginEnd = dp(6) }
+                    setOnClickListener {
+                        pickFileWithCheck("image/*") { uri ->
+                            val ok = ThemeAssetStore.saveImageFromUri(activity, uri, slot, 0)
+                            if (ok) {
+                                remotePrefs.bumpThemeAssetsRevision()
+                                refreshMediaTabUi()
+                                refreshPreviewMediaAssets()
+                                onApplied()
+                                Toast.makeText(activity, "Saved $label image", Toast.LENGTH_SHORT).show()
+                            } else {
+                                Toast.makeText(activity, "Could not decode image", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                }
+                val btnClear = TextView(activity).apply {
+                    text = "Clear"
+                    textSize = 12f
+                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                    setTextColor(colOnSurfaceVariant)
+                    background = pillBg(colSurfaceContainer, 10, colOutlineVariant)
+                    setPadding(dp(10), dp(6), dp(10), dp(6))
+                    setOnClickListener {
+                        ThemeAssetStore.deleteImage(activity, slot)
+                        remotePrefs.bumpThemeAssetsRevision()
+                        refreshMediaTabUi()
+                        refreshPreviewMediaAssets()
+                        onApplied()
+                    }
+                }
+                groupImageClearBtns[slot] = btnClear
+
+                row.addView(nameCol)
+                row.addView(btnPick)
+                row.addView(btnClear)
+                groupBody.addView(row)
+            }
+
+            val keyDimHeader = createMediaSliderHeader("Key image dim", "25%")
+            keyImageDimChip = keyDimHeader.second
+            groupBody.addView(keyDimHeader.first)
+            keyImageDimSlider = Slider(activity).apply {
+                valueFrom = 0f
+                valueTo = 90f
+                stepSize = 5f
+                value = (remotePrefs.keyImageDim.coerceIn(0, 90) / 5 * 5).toFloat()
+                addOnChangeListener { _, v, fromUser ->
+                    val pct = v.roundToInt()
+                    keyImageDimChip.text = "${pct}%"
+                    if (fromUser && !isSyncing) {
+                        remotePrefs.keyImageDim = pct
+                        refreshPreviewMediaAssets()
+                    }
+                }
+                addOnSliderTouchListener(@SuppressLint("RestrictedApi") object : Slider.OnSliderTouchListener {
+                    override fun onStartTrackingTouch(slider: Slider) = Unit
+                    override fun onStopTrackingTouch(slider: Slider) {
+                        if (!isSyncing) {
+                            remotePrefs.bumpThemeAssetsRevision()
+                            onApplied()
+                        }
+                    }
+                })
+            }
+            groupBody.addView(keyImageDimSlider)
+            col.addView(groupCard)
+
+            // Card 3: Per-Key Image Override
+            val (perKeyCard, perKeyBody) = createSectionCard(
+                title = "Per-Key Image Override",
+                subtitle = "Override any individual key (up to 40 keys)"
+            )
+            val chipsScroll = HorizontalScrollView(activity).apply {
+                isHorizontalScrollBarEnabled = false
+                setPadding(0, dp(8), 0, dp(6))
+            }
+            val chipsRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+            val quickTokens = arrayOf("a", "q", "space", "enter", "shift", "del")
+            for (tk in quickTokens) {
+                chipsRow.addView(TextView(activity).apply {
+                    text = tk
+                    textSize = 12f
+                    typeface = Typeface.MONOSPACE
+                    setTextColor(colOnSecondaryContainer)
+                    background = pillBg(colSecondaryContainer, 100)
+                    setPadding(dp(12), dp(6), dp(12), dp(6))
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { marginEnd = dp(6) }
+                    setOnClickListener {
+                        perKeyTokenInput.setText(tk)
+                    }
+                })
+            }
+            chipsScroll.addView(chipsRow)
+            perKeyBody.addView(chipsScroll)
+
+            val inputRow = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(4), 0, dp(6))
+            }
+            perKeyTokenInput = EditText(activity).apply {
+                hint = "Key token (e.g. a, space, enter)"
+                setText("enter")
+                textSize = 13f
+                maxLines = 1
+                typeface = Typeface.MONOSPACE
+                setTextColor(colOnSurface)
+                setHintTextColor(colOnSurfaceVariant)
+                background = pillBg(colSurfaceContainer, 10, colOutlineVariant)
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dp(6)
+                }
+            }
+            val btnPickPerKey = TextView(activity).apply {
+                text = "Pick"
+                textSize = 12f
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                setTextColor(colOnPrimaryContainer)
+                background = pillBg(colPrimaryContainer, 10)
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(6) }
+                setOnClickListener {
+                    val token = perKeyTokenInput.text?.toString()?.trim()?.lowercase(Locale.ROOT).orEmpty()
+                    if (token.isEmpty()) {
+                        Toast.makeText(activity, "Enter a key token first", Toast.LENGTH_SHORT).show()
+                        return@setOnClickListener
+                    }
+                    pickFileWithCheck("image/*") { uri ->
+                        val slot = ThemeAssetStore.perKeySlot(token)
+                        val ok = ThemeAssetStore.saveImageFromUri(activity, uri, slot, 0)
+                        if (ok) {
+                            remotePrefs.bumpThemeAssetsRevision()
+                            refreshMediaTabUi()
+                            refreshPreviewMediaAssets()
+                            onApplied()
+                            Toast.makeText(activity, "Saved image for key '$token'", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(activity, "Could not save key image (max 40 keys)", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            }
+            val btnClearPerKey = TextView(activity).apply {
+                text = "Clear"
+                textSize = 12f
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                setTextColor(colOnSurfaceVariant)
+                background = pillBg(colSurfaceContainer, 10, colOutlineVariant)
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                setOnClickListener {
+                    val token = perKeyTokenInput.text?.toString()?.trim()?.lowercase(Locale.ROOT).orEmpty()
+                    if (token.isNotEmpty()) {
+                        ThemeAssetStore.deleteImage(activity, ThemeAssetStore.perKeySlot(token))
+                        remotePrefs.bumpThemeAssetsRevision()
+                        refreshMediaTabUi()
+                        refreshPreviewMediaAssets()
+                        onApplied()
+                    }
+                }
+            }
+            inputRow.addView(perKeyTokenInput)
+            inputRow.addView(btnPickPerKey)
+            inputRow.addView(btnClearPerKey)
+            perKeyBody.addView(inputRow)
+
+            perKeyActiveTokensView = TextView(activity).apply {
+                textSize = 11.5f
+                setTextColor(colOnSurfaceVariant)
+                setPadding(0, dp(2), 0, dp(8))
+            }
+            perKeyBody.addView(perKeyActiveTokensView)
+
+            val btnResetAllImages = TextView(activity).apply {
+                text = "Reset All Images"
+                textSize = 12.5f
+                gravity = Gravity.CENTER
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                setTextColor(colPrimary)
+                background = pillBg(colSurfaceContainer, 12, colOutlineVariant)
+                setPadding(dp(12), dp(9), dp(12), dp(9))
+                setOnClickListener {
+                    ThemeAssetStore.clearAllImages(activity)
+                    remotePrefs.resetSection(KeyboardPrefs.SECTION_IMAGES)
+                    remotePrefs.bumpThemeAssetsRevision()
+                    refreshMediaTabUi()
+                    refreshPreviewMediaAssets()
+                    onApplied()
+                    Toast.makeText(activity, "All theme images cleared", Toast.LENGTH_SHORT).show()
+                }
+            }
+            perKeyBody.addView(btnResetAllImages)
+            col.addView(perKeyCard)
+
+            // Card 4: Custom Font (.ttf / .otf)
+            val (fontCard, fontBody) = createSectionCard(
+                title = "Custom Font (.ttf / .otf)",
+                subtitle = "Applies your own typeface to all keyboard labels"
+            )
+            customFontNameView = TextView(activity).apply {
+                textSize = 13f
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                setTextColor(colOnSurface)
+                setPadding(0, dp(8), 0, dp(8))
+            }
+            fontBody.addView(customFontNameView)
+
+            val fontBtnRow = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val btnImportFont = TextView(activity).apply {
+                text = "Import Font"
+                textSize = 12.5f
+                gravity = Gravity.CENTER
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                setTextColor(colOnPrimaryContainer)
+                background = pillBg(colPrimaryContainer, 12)
+                setPadding(dp(14), dp(9), dp(14), dp(9))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dp(8)
+                }
+                setOnClickListener {
+                    pickFileWithCheck("*/*") { uri ->
+                        val ok = ThemeAssetStore.saveCustomFontFromUri(activity, uri)
+                        if (ok) {
+                            val displayName = resolveDisplayName(uri) ?: "custom_font.ttf"
+                            remotePrefs.customFontName = displayName
+                            remotePrefs.bumpThemeAssetsRevision()
+                            refreshMediaTabUi()
+                            refreshPreviewMediaAssets()
+                            onApplied()
+                            Toast.makeText(activity, "Imported font: $displayName", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(activity, "Invalid font file (.ttf/.otf, max 8 MB)", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            }
+            btnResetFont = TextView(activity).apply {
+                text = "Reset Font"
+                textSize = 12.5f
+                gravity = Gravity.CENTER
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                setTextColor(colOnSurfaceVariant)
+                background = pillBg(colSurfaceContainer, 12, colOutlineVariant)
+                setPadding(dp(12), dp(9), dp(12), dp(9))
+                setOnClickListener {
+                    ThemeAssetStore.clearCustomFont(activity)
+                    remotePrefs.resetSection(KeyboardPrefs.SECTION_FONT)
+                    remotePrefs.bumpThemeAssetsRevision()
+                    refreshMediaTabUi()
+                    refreshPreviewMediaAssets()
+                    onApplied()
+                    Toast.makeText(activity, "Font reset to System Default", Toast.LENGTH_SHORT).show()
+                }
+            }
+            fontBtnRow.addView(btnImportFont)
+            fontBtnRow.addView(btnResetFont)
+            fontBody.addView(fontBtnRow)
+            col.addView(fontCard)
+
+            scroll.addView(col)
+            return scroll
+        }
+
+        private fun createMediaSliderHeader(label: String, initialValue: String): Pair<LinearLayout, TextView> {
+            val header = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(6), 0, 0)
+            }
+            header.addView(TextView(activity).apply {
+                text = label
+                textSize = 13f
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                setTextColor(colOnSurface)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            val chip = TextView(activity).apply {
+                text = initialValue
+                textSize = 11.5f
+                typeface = Typeface.MONOSPACE
+                setTextColor(colOnPrimaryContainer)
+                background = pillBg(colPrimaryContainer, 100)
+                setPadding(dp(9), dp(2), dp(9), dp(2))
+            }
+            header.addView(chip)
+            return header to chip
+        }
+
+        private fun pickFileWithCheck(mimeType: String, onPicked: (Uri) -> Unit) {
+            val picker = onPickFile
+            if (picker == null) {
+                Toast.makeText(activity, "File picker unavailable", Toast.LENGTH_SHORT).show()
+                return
+            }
+            picker(mimeType, onPicked)
+        }
+
+        private fun resolveDisplayName(uri: Uri): String? {
+            try {
+                activity.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) {
+                        val name = c.getString(0)
+                        if (!name.isNullOrBlank()) return name
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+            return uri.lastPathSegment?.substringAfterLast('/')
+        }
+
+        private fun refreshMediaTabUi() {
+            isSyncing = true
+            try {
+                val hasBg = ThemeAssetStore.hasImage(activity, ThemeAssetStore.SLOT_BG)
+                switchBgImageEnabled.isChecked = remotePrefs.bgImageEnabled
+                if (hasBg) {
+                    bgImageStatusChip.text = "Photo set"
+                    bgImageStatusChip.setTextColor(colOkText)
+                    bgImageStatusChip.background = pillBg(colOkBg, 100)
+                } else {
+                    bgImageStatusChip.text = "None"
+                    bgImageStatusChip.setTextColor(colOnSurfaceVariant)
+                    bgImageStatusChip.background = pillBg(colSurfaceContainer, 100, colOutlineVariant)
+                }
+
+                val blur = remotePrefs.bgImageBlurDp.coerceIn(0, 25)
+                bgBlurSlider.value = blur.toFloat()
+                bgBlurChip.text = "$blur dp"
+
+                val bgDim = (remotePrefs.bgImageDim.coerceIn(0, 90) / 5) * 5
+                bgDimSlider.value = bgDim.toFloat()
+                bgDimChip.text = "${bgDim}%"
+
+                val keyDim = (remotePrefs.keyImageDim.coerceIn(0, 90) / 5) * 5
+                keyImageDimSlider.value = keyDim.toFloat()
+                keyImageDimChip.text = "${keyDim}%"
+
+                for ((slot, statusView) in groupImageStatusViews) {
+                    val hasImg = ThemeAssetStore.hasImage(activity, slot)
+                    statusView.text = if (hasImg) "Custom" else "None"
+                    statusView.setTextColor(if (hasImg) colOkText else colOnSurfaceVariant)
+                    val clearBtn = groupImageClearBtns[slot]
+                    clearBtn?.isEnabled = hasImg
+                    clearBtn?.alpha = if (hasImg) 1f else 0.4f
+                }
+
+                val perKeyTokens = ThemeAssetStore.listPerKeyImageTokens(activity)
+                perKeyActiveTokensView.text = if (perKeyTokens.isEmpty()) {
+                    "Active per-key images: None"
+                } else {
+                    "Active per-key images (${perKeyTokens.size}/40): ${perKeyTokens.joinToString(", ")}"
+                }
+
+                val fontName = remotePrefs.customFontName
+                val hasFont = fontName.isNotBlank()
+                customFontNameView.text = if (hasFont) "Active: $fontName" else "Active: System Default"
+                btnResetFont.isEnabled = hasFont
+                btnResetFont.alpha = if (hasFont) 1f else 0.4f
+            } finally {
+                isSyncing = false
+            }
+        }
+
+        private fun refreshPreviewMediaAssets() {
+            previewView.refreshMediaAssets(
+                bgEnabled = remotePrefs.bgImageEnabled,
+                bgDim = remotePrefs.bgImageDim,
+                keyDim = remotePrefs.keyImageDim,
+                customFontName = remotePrefs.customFontName
+            )
         }
 
         // =====================================================================
@@ -1897,6 +2542,15 @@ object CssThemeStudioDialog {
             style = Paint.Style.STROKE
             strokeWidth = 2.2f * density
         }
+        private val tmpBitmapSrcRect = Rect()
+        private val tmpBitmapDstRect = RectF()
+        private val tmpBitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        private val tmpDimPaint = Paint().apply {
+            style = Paint.Style.FILL
+            color = 0xFF000000.toInt()
+        }
+        private val tmpPerKeyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val tmpClipPath = Path()
 
         private val sampleSuggestions = arrayOf("light", "True", "theme")
 
@@ -1908,6 +2562,52 @@ object CssThemeStudioDialog {
         override fun onDetachedFromWindow() {
             super.onDetachedFromWindow()
             handler.removeCallbacks(clearSimPopupRunnable)
+            theme.recycleMediaAssets()
+        }
+
+        fun refreshMediaAssets(bgEnabled: Boolean, bgDim: Int, keyDim: Int, customFontName: String) {
+            theme.loadMediaAssets(context, bgEnabled, bgDim, keyDim, customFontName)
+            invalidate()
+        }
+
+        private fun drawCenterCroppedBitmap(
+            canvas: Canvas,
+            bmp: Bitmap,
+            dstLeft: Float,
+            dstTop: Float,
+            dstRight: Float,
+            dstBottom: Float
+        ) {
+            val bw = bmp.width
+            val bh = bmp.height
+            val dstW = dstRight - dstLeft
+            val dstH = dstBottom - dstTop
+            if (bw <= 0 || bh <= 0 || dstW <= 0f || dstH <= 0f) return
+            val srcAspect = bw.toFloat() / bh.toFloat()
+            val dstAspect = dstW / dstH
+            if (srcAspect > dstAspect) {
+                val cropW = (bh * dstAspect).toInt().coerceIn(1, bw)
+                val xOff = (bw - cropW) / 2
+                tmpBitmapSrcRect.set(xOff, 0, xOff + cropW, bh)
+            } else {
+                val cropH = (bw / dstAspect).toInt().coerceIn(1, bh)
+                val yOff = (bh - cropH) / 2
+                tmpBitmapSrcRect.set(0, yOff, bw, yOff + cropH)
+            }
+            tmpBitmapDstRect.set(dstLeft, dstTop, dstRight, dstBottom)
+            canvas.drawBitmap(bmp, tmpBitmapSrcRect, tmpBitmapDstRect, tmpBitmapPaint)
+        }
+
+        private fun resolvePreviewKeyToken(key: KeyModel): String {
+            return when (key.type) {
+                KeyModel.TYPE_SPACE -> "space"
+                KeyModel.TYPE_ENTER -> "enter"
+                KeyModel.TYPE_SHIFT -> "shift"
+                KeyModel.TYPE_DELETE -> "del"
+                KeyModel.TYPE_SWITCH_SYMBOLS -> "sym"
+                KeyModel.TYPE_SWITCH_ALPHA -> "abc"
+                else -> key.label.lowercase(Locale.ROOT)
+            }
         }
 
         private fun syncAuxPaints() {
@@ -2051,8 +2751,17 @@ object CssThemeStudioDialog {
 
             theme.updateBackgroundShader(w, h)
 
-            // 1. Keyboard background
+            // 1. Keyboard background (+ optional RGB_565 backdrop image)
             canvas.drawRect(0f, 0f, w, h, theme.bgPaint)
+            val bgBmp = theme.bgImageBitmap
+            if (bgBmp != null && !bgBmp.isRecycled) {
+                drawCenterCroppedBitmap(canvas, bgBmp, 0f, 0f, w, h)
+                val bgDim = theme.bgImageDimAlpha
+                if (bgDim > 0) {
+                    tmpDimPaint.alpha = bgDim
+                    canvas.drawRect(0f, 0f, w, h, tmpDimPaint)
+                }
+            }
 
             // Compute accent / space pulse progress
             val accentPulse = computePulse(now, accentPulseStartMs)
@@ -2088,13 +2797,25 @@ object CssThemeStudioDialog {
                 val b = key.bounds
                 val isShiftActive = key.type == KeyModel.TYPE_SHIFT && (layout.isShifted || layout.isCapsLock)
                 val isAccentKey = key.type == KeyModel.TYPE_ENTER || isShiftActive
+                val token = resolvePreviewKeyToken(key)
+                val perKeyOverride = theme.perKeyOverrides[token]
+                val keyRadius = perKeyOverride?.radiusDp?.let { (it * density).coerceIn(0f, 32f * density) } ?: radius
 
-                val bgPaint = when {
+                val baseBgPaint = when {
                     key.isPressed -> theme.keyPressedPaint
-                    isAccentKey -> theme.accentPaint
+                    key.type == KeyModel.TYPE_ENTER -> theme.enterBgPaint
+                    isShiftActive -> theme.shiftActivePaint
+                    key.type == KeyModel.TYPE_DELETE -> theme.backspaceBgPaint
                     key.type == KeyModel.TYPE_SPACE -> theme.spaceBgPaint
                     key.type != KeyModel.TYPE_NORMAL -> theme.keySpecialPaint
                     else -> theme.keyBgPaint
+                }
+                val bgPaint = if (!key.isPressed && perKeyOverride?.bg != null) {
+                    tmpPerKeyPaint.style = Paint.Style.FILL
+                    tmpPerKeyPaint.color = perKeyOverride.bg
+                    tmpPerKeyPaint
+                } else {
+                    baseBgPaint
                 }
 
                 var releaseProgress = -1f
@@ -2135,15 +2856,36 @@ object CssThemeStudioDialog {
 
                 if (hasShadow && !key.isPressed) {
                     theme.reusableRectF.set(b.left, b.top + theme.keyShadowHeight, b.right, b.bottom + theme.keyShadowHeight)
-                    canvas.drawRoundRect(theme.reusableRectF, radius, radius, theme.keyShadowPaint)
+                    canvas.drawRoundRect(theme.reusableRectF, keyRadius, keyRadius, theme.keyShadowPaint)
                 }
 
-                canvas.drawRoundRect(b, radius, radius, bgPaint)
+                canvas.drawRoundRect(b, keyRadius, keyRadius, bgPaint)
+
+                // Optional per-key or per-group keycap bitmap
+                val keyBmp = theme.perKeyBitmaps[token] ?: when (key.type) {
+                    KeyModel.TYPE_ENTER -> theme.enterImageBitmap
+                    KeyModel.TYPE_SPACE -> theme.spaceImageBitmap
+                    KeyModel.TYPE_NORMAL -> theme.keyImageBitmap
+                    else -> theme.specialImageBitmap
+                }
+                if (keyBmp != null && !keyBmp.isRecycled) {
+                    tmpClipPath.rewind()
+                    tmpClipPath.addRoundRect(b, keyRadius, keyRadius, Path.Direction.CW)
+                    canvas.save()
+                    canvas.clipPath(tmpClipPath)
+                    drawCenterCroppedBitmap(canvas, keyBmp, b.left, b.top, b.right, b.bottom)
+                    val kDim = theme.keyImageDimAlpha
+                    if (kDim > 0) {
+                        tmpDimPaint.alpha = kDim
+                        canvas.drawRect(b, tmpDimPaint)
+                    }
+                    canvas.restore()
+                }
 
                 // Release ripple glow
                 if (releaseProgress >= 0f) {
                     rippleClipPath.rewind()
-                    rippleClipPath.addRoundRect(b, radius, radius, Path.Direction.CW)
+                    rippleClipPath.addRoundRect(b, keyRadius, keyRadius, Path.Direction.CW)
                     canvas.save()
                     canvas.clipPath(rippleClipPath)
                     val rippleR = b.height() * 0.25f + (b.width() * 0.85f) * releaseProgress
@@ -2154,17 +2896,23 @@ object CssThemeStudioDialog {
                     canvas.restore()
                 }
 
-                if (hasBorder) {
-                    canvas.drawRoundRect(b, radius, radius, theme.keyBorderPaint)
+                val overrideBorder = perKeyOverride?.border
+                if (overrideBorder != null && (overrideBorder ushr 24) > 0) {
+                    tmpPerKeyPaint.style = Paint.Style.STROKE
+                    tmpPerKeyPaint.strokeWidth = maxOf(theme.keyBorderWidth, density)
+                    tmpPerKeyPaint.color = overrideBorder
+                    canvas.drawRoundRect(b, keyRadius, keyRadius, tmpPerKeyPaint)
+                } else if (hasBorder) {
+                    canvas.drawRoundRect(b, keyRadius, keyRadius, theme.keyBorderPaint)
                 }
 
                 // Highlight ring for Spacebar pulse
                 if (key.type == KeyModel.TYPE_SPACE && spacePulse > 0f) {
                     pulseRingPaint.alpha = (spacePulse * 220f).toInt().coerceIn(0, 255)
-                    canvas.drawRoundRect(b, radius, radius, pulseRingPaint)
+                    canvas.drawRoundRect(b, keyRadius, keyRadius, pulseRingPaint)
                 }
 
-                drawPreviewKeyContent(canvas, key, isAccentKey)
+                drawPreviewKeyContent(canvas, key, isAccentKey, perKeyOverride?.textColor)
 
                 val sub = key.subLabel
                 if (sub != null && key.type == KeyModel.TYPE_NORMAL) {
@@ -2276,7 +3024,7 @@ object CssThemeStudioDialog {
             theme.suggestionBoldPaint.textSize = origSugBoldSize
         }
 
-        private fun drawPreviewKeyContent(canvas: Canvas, key: KeyModel, isAccentKey: Boolean) {
+        private fun drawPreviewKeyContent(canvas: Canvas, key: KeyModel, isAccentKey: Boolean, perKeyTextColor: Int? = null) {
             val b = key.bounds
             val cx = b.centerX()
             val cy = b.centerY()
@@ -2328,8 +3076,12 @@ object CssThemeStudioDialog {
                 }
                 KeyModel.TYPE_SPACE -> {
                     val p = theme.textSpacePaint
+                    val prevColor = p.color
+                    if (perKeyTextColor != null && !key.isPressed) p.color = perKeyTextColor
+                    val label = theme.spaceLabelOverride ?: key.label
                     val base = cy - (p.descent() + p.ascent()) * 0.5f
-                    canvas.drawText(key.label, cx, base, p)
+                    if (label.isNotEmpty()) canvas.drawText(label, cx, base, p)
+                    p.color = prevColor
                 }
                 KeyModel.TYPE_SWITCH_SYMBOLS, KeyModel.TYPE_SWITCH_ALPHA -> {
                     val p = theme.textSpecialPaint
@@ -2338,8 +3090,16 @@ object CssThemeStudioDialog {
                 }
                 else -> {
                     val p = if (isAccentKey && !key.isPressed) theme.textOnAccentPaint else theme.textPrimaryPaint
+                    val prevColor = p.color
+                    if (perKeyTextColor != null && !key.isPressed) p.color = perKeyTextColor
+                    val displayLabel = when (theme.keyLabelCase) {
+                        "lower" -> key.label.lowercase(Locale.ROOT)
+                        "upper" -> key.label.uppercase(Locale.ROOT)
+                        else -> key.label
+                    }
                     val base = cy - (p.descent() + p.ascent()) * 0.5f
-                    canvas.drawText(key.label, cx, base, p)
+                    canvas.drawText(displayLabel, cx, base, p)
+                    p.color = prevColor
                 }
             }
         }

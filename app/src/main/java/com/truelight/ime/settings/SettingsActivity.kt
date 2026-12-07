@@ -2,6 +2,9 @@ package com.truelight.ime.settings
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
@@ -24,10 +27,12 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsetsController
 import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.widget.NestedScrollView
 import com.google.android.material.bottomnavigation.BottomNavigationView
@@ -46,6 +51,7 @@ import com.truelight.ime.R
 import com.truelight.ime.config.KeyboardPrefs
 import com.truelight.ime.config.PrefsProvider
 import com.truelight.ime.config.RemotePrefsClient
+import com.truelight.ime.config.SnippetManager
 import com.truelight.ime.lang.LanguageRegistry
 import com.truelight.ime.ui.KeypressSoundPlayer
 import java.io.BufferedReader
@@ -80,6 +86,14 @@ class SettingsActivity : AppCompatActivity() {
     private var pendingImportDictKey: String = "en"
     private var isSyncingUi = false
     private var activeTabIndex = 0
+    private var pendingUriCallback: ((Uri) -> Unit)? = null
+    private val openDocumentLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val cb = pendingUriCallback
+        pendingUriCallback = null
+        if (uri != null && cb != null) {
+            cb(uri)
+        }
+    }
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val ramRefreshRunnable = object : Runnable {
@@ -142,6 +156,13 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var switchSpaceGlide: MaterialSwitch
     private lateinit var switchSpaceLongPressLang: MaterialSwitch
     private lateinit var switchSwipeDeleteWord: MaterialSwitch
+    private lateinit var switchSnippetsEnabled: MaterialSwitch
+    private lateinit var snippetsCountChip: TextView
+    private lateinit var spaceSwipeSegments: Array<TextView>
+    private lateinit var swipeUpSegments: Array<TextView>
+    private lateinit var swipeDownSegments: Array<TextView>
+    private lateinit var cursorSensitivityChip: TextView
+    private lateinit var cursorSensitivitySlider: Slider
 
     // Style Tab views
     private lateinit var themePresetCards: Array<MaterialCardView>
@@ -182,6 +203,9 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var switchHaptic: MaterialSwitch
     private lateinit var hapticStrengthContainer: LinearLayout
     private lateinit var hapticStrengthSegments: Array<TextView>
+    private lateinit var switchHapticOnRelease: MaterialSwitch
+    private lateinit var hapticDurationChip: TextView
+    private lateinit var hapticDurationSlider: Slider
     private lateinit var switchSound: MaterialSwitch
     private lateinit var soundOptionsContainer: LinearLayout
     private lateinit var soundProfileSegments: Array<TextView>
@@ -559,7 +583,32 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 
-    private fun createCard(title: String, subtitle: String? = null): Pair<MaterialCardView, LinearLayout> {
+    private fun createResetTextButton(section: String, label: String): MaterialButton {
+        return MaterialButton(this, null, com.google.android.material.R.attr.borderlessButtonStyle).apply {
+            text = "Reset"
+            isAllCaps = false
+            textSize = 12.5f
+            setTextColor(colPrimary)
+            minWidth = 0
+            minimumWidth = 0
+            minHeight = 0
+            minimumHeight = 0
+            setPadding(dp(8), dp(4), dp(4), dp(4))
+            setOnClickListener {
+                remotePrefs.resetSection(section)
+                syncUiFromPrefs()
+                refreshRamMonitor()
+                Toast.makeText(this@SettingsActivity, "$label reset to defaults", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun createCard(
+        title: String,
+        subtitle: String? = null,
+        resetSection: String? = null,
+        resetLabel: String = title
+    ): Pair<MaterialCardView, LinearLayout> {
         val card = MaterialCardView(this).apply {
             radius = dp(20).toFloat()
             cardElevation = 0f
@@ -577,12 +626,21 @@ class SettingsActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(16), dp(18), dp(18))
         }
-        body.addView(TextView(this).apply {
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        headerRow.addView(TextView(this).apply {
             text = title
             textSize = 17f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             setTextColor(colOnSurface)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
+        if (resetSection != null) {
+            headerRow.addView(createResetTextButton(resetSection, resetLabel))
+        }
+        body.addView(headerRow)
         if (subtitle != null) {
             body.addView(TextView(this).apply {
                 text = subtitle
@@ -968,6 +1026,7 @@ class SettingsActivity : AppCompatActivity() {
         val col = createTabColumn()
         col.addView(buildLanguagesCard())
         col.addView(buildSuggestionsCard())
+        col.addView(buildSnippetsCard())
         col.addView(buildGesturesCard())
         return col
     }
@@ -1069,7 +1128,11 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun buildSuggestionsCard(): View {
-        val (card, body) = createCard(title = "Smart Typing & Suggestions")
+        val (card, body) = createCard(
+            title = "Smart Typing & Suggestions",
+            resetSection = KeyboardPrefs.SECTION_TYPING,
+            resetLabel = "Typing & Smart"
+        )
 
         val sugRow = createSwitchRow(
             title = "Text suggestions",
@@ -1179,13 +1242,20 @@ class SettingsActivity : AppCompatActivity() {
                 topMargin = dp(10)
             }
         }
-        clipAutoClearContainer.addView(TextView(this).apply {
-            text = "Auto-clear unpinned clips"
+        val clipClearHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(2), 0, 0, dp(7))
+        }
+        clipClearHeader.addView(TextView(this).apply {
+            text = "Clipboard & Privacy · Auto-clear"
             textSize = 13f
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             setTextColor(colOnSurfaceVariant)
-            setPadding(dp(2), 0, 0, dp(7))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
+        clipClearHeader.addView(createResetTextButton(KeyboardPrefs.SECTION_CLIPBOARD, "Clipboard & Privacy"))
+        clipAutoClearContainer.addView(clipClearHeader)
         val clipClearMinutes = intArrayOf(
             KeyboardPrefs.CLIP_AUTO_CLEAR_OFF,
             KeyboardPrefs.CLIP_AUTO_CLEAR_15M,
@@ -1236,8 +1306,63 @@ class SettingsActivity : AppCompatActivity() {
         return card
     }
 
+    private fun buildSnippetsCard(): View {
+        val (card, body) = createCard(
+            title = "Text Shortcuts (Snippets)",
+            subtitle = "Expand short triggers like ;date when you press Space",
+            resetSection = KeyboardPrefs.SECTION_SNIPPETS,
+            resetLabel = "Text Shortcuts"
+        )
+
+        val snipRow = createSwitchRow(
+            title = "Enable text shortcuts",
+            subtitle = "Supports {{date}}, {{time}}, {{clip}} & {{cursor}}",
+            checked = remotePrefs.snippetsEnabled
+        ) { remotePrefs.snippetsEnabled = it }
+        switchSnippetsEnabled = snipRow.second
+        body.addView(snipRow.first)
+
+        val manageRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(12)
+            }
+        }
+        snippetsCountChip = createChip(
+            "${SnippetManager.parse(remotePrefs.snippetsJson).size} shortcuts",
+            colPrimaryContainer,
+            colOnPrimaryContainer
+        ).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                marginEnd = dp(10)
+            }
+        }
+        manageRow.addView(snippetsCountChip)
+        manageRow.addView(createTonalButton("Manage Shortcuts") {
+            SnippetsStudioDialog.show(this, remotePrefs) {
+                syncUiFromPrefs()
+            }
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        body.addView(manageRow)
+
+        return card
+    }
+
     private fun buildGesturesCard(): View {
-        val (card, body) = createCard(title = "Gestures & Shortcuts")
+        val (card, body) = createCard(
+            title = "Gestures & Touch",
+            resetSection = KeyboardPrefs.SECTION_GESTURES,
+            resetLabel = "Gestures & Touch"
+        )
 
         // Long-press Enter 4-pill segmented selector
         body.addView(TextView(this).apply {
@@ -1341,11 +1466,125 @@ class SettingsActivity : AppCompatActivity() {
 
         val swipeDelRow = createSwitchRow(
             title = "Swipe Backspace to delete word",
-            subtitle = "Swipe left from Backspace key",
+            subtitle = "Swipe left to delete, swipe right to undo before lifting",
             checked = remotePrefs.swipeDeleteWordEnabled
         ) { remotePrefs.swipeDeleteWordEnabled = it }
         switchSwipeDeleteWord = swipeDelRow.second
         body.addView(swipeDelRow.first)
+
+        body.addView(createDivider())
+
+        // Spacebar swipe action (Off / Cursor / Language)
+        body.addView(TextView(this).apply {
+            text = "Spacebar swipe"
+            textSize = 15f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextColor(colOnSurface)
+            setPadding(0, 0, 0, dp(8))
+        })
+        val spaceSwipeActions = intArrayOf(
+            KeyboardPrefs.GESTURE_ACTION_NONE,
+            KeyboardPrefs.GESTURE_ACTION_CURSOR,
+            KeyboardPrefs.GESTURE_ACTION_SWITCH_LANG
+        )
+        val (spaceSwipeSegView, spaceSwipeSegs) = createSegmentedControl(
+            arrayOf("Off", "Cursor", "Language")
+        ) { idx ->
+            val act = spaceSwipeActions[idx]
+            remotePrefs.gestureSpaceSwipe = act
+            updateSpaceSwipeSegments(act)
+        }
+        spaceSwipeSegments = spaceSwipeSegs
+        body.addView(spaceSwipeSegView)
+
+        body.addView(createDivider())
+
+        // Cursor glide sensitivity slider (6..24 dp)
+        val sensHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        sensHeader.addView(TextView(this).apply {
+            text = "Cursor glide sensitivity"
+            textSize = 15f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextColor(colOnSurface)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        cursorSensitivityChip = createChip(
+            "${remotePrefs.cursorSensitivityDp.coerceIn(KeyboardPrefs.MIN_CURSOR_SENSITIVITY_DP, KeyboardPrefs.MAX_CURSOR_SENSITIVITY_DP)} dp",
+            colPrimaryContainer,
+            colOnPrimaryContainer
+        )
+        sensHeader.addView(cursorSensitivityChip)
+        body.addView(sensHeader)
+
+        cursorSensitivitySlider = Slider(this).apply {
+            valueFrom = KeyboardPrefs.MIN_CURSOR_SENSITIVITY_DP.toFloat()
+            valueTo = KeyboardPrefs.MAX_CURSOR_SENSITIVITY_DP.toFloat()
+            stepSize = 1f
+            value = remotePrefs.cursorSensitivityDp
+                .coerceIn(KeyboardPrefs.MIN_CURSOR_SENSITIVITY_DP, KeyboardPrefs.MAX_CURSOR_SENSITIVITY_DP)
+                .toFloat()
+            addOnChangeListener { _, newValue, fromUser ->
+                val v = newValue.roundToInt()
+                cursorSensitivityChip.text = "$v dp"
+                if (fromUser && !isSyncingUi) {
+                    remotePrefs.cursorSensitivityDp = v
+                }
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(4)
+            }
+        }
+        body.addView(cursorSensitivitySlider)
+
+        body.addView(createDivider())
+
+        // Swipe up action
+        body.addView(TextView(this).apply {
+            text = "Swipe up on keyboard"
+            textSize = 15f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextColor(colOnSurface)
+            setPadding(0, 0, 0, dp(8))
+        })
+        val verticalGestureActions = intArrayOf(
+            KeyboardPrefs.GESTURE_ACTION_NONE,
+            KeyboardPrefs.GESTURE_ACTION_SHIFT,
+            KeyboardPrefs.GESTURE_ACTION_CLIPBOARD,
+            KeyboardPrefs.GESTURE_ACTION_EMOJI,
+            KeyboardPrefs.GESTURE_ACTION_HIDE_KB
+        )
+        val verticalGestureLabels = arrayOf("Off", "Shift", "Clip", "Emoji", "Hide")
+        val (swipeUpSegView, swipeUpSegs) = createSegmentedControl(verticalGestureLabels) { idx ->
+            val act = verticalGestureActions[idx]
+            remotePrefs.gestureSwipeUp = act
+            updateSwipeUpSegments(act)
+        }
+        swipeUpSegments = swipeUpSegs
+        body.addView(swipeUpSegView)
+
+        body.addView(createDivider())
+
+        // Swipe down action
+        body.addView(TextView(this).apply {
+            text = "Swipe down on keyboard"
+            textSize = 15f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextColor(colOnSurface)
+            setPadding(0, 0, 0, dp(8))
+        })
+        val (swipeDownSegView, swipeDownSegs) = createSegmentedControl(verticalGestureLabels) { idx ->
+            val act = verticalGestureActions[idx]
+            remotePrefs.gestureSwipeDown = act
+            updateSwipeDownSegments(act)
+        }
+        swipeDownSegments = swipeDownSegs
+        body.addView(swipeDownSegView)
 
         return card
     }
@@ -1364,7 +1603,11 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun buildThemePresetsCard(): View {
-        val (card, body) = createCard(title = "Theme")
+        val (card, body) = createCard(
+            title = "Theme",
+            resetSection = KeyboardPrefs.SECTION_STYLE,
+            resetLabel = "Appearance & Layout"
+        )
 
         val presets = arrayOf(
             "Dynamic" to "Material You",
@@ -1476,7 +1719,13 @@ class SettingsActivity : AppCompatActivity() {
             }
         }
         val btnEdit = createTonalButton("Open Theme & CSS Studio") {
-            CssThemeStudioDialog.show(this, remotePrefs) {
+            CssThemeStudioDialog.show(
+                activity = this,
+                remotePrefs = remotePrefs,
+                onPickFile = { mimeType, onPicked ->
+                    launchDocumentPicker(arrayOf(mimeType), onPicked)
+                }
+            ) {
                 syncUiFromPrefs()
             }
         }.apply {
@@ -1495,7 +1744,9 @@ class SettingsActivity : AppCompatActivity() {
     private fun buildKeyboardElementsCard(): View {
         val (card, body) = createCard(
             title = "Keyboard Elements",
-            subtitle = "Choose exactly what appears on your keyboard"
+            subtitle = "Choose exactly what appears on your keyboard",
+            resetSection = KeyboardPrefs.SECTION_STYLE,
+            resetLabel = "Appearance & Layout"
         )
 
         // Emoji button 3-pill segmented selector (Top Bar / Bottom / Hidden)
@@ -1601,6 +1852,7 @@ class SettingsActivity : AppCompatActivity() {
             visibility = if (remotePrefs.animPreset == KeyboardPrefs.ANIM_PRESET_CUSTOM) View.VISIBLE else View.GONE
         }
         animPresetHeader.addView(animCustomChip)
+        animPresetHeader.addView(createResetTextButton(KeyboardPrefs.SECTION_ANIMATION, "Animation"))
         animOptionsContainer.addView(animPresetHeader)
 
         val animPresets = intArrayOf(
@@ -1820,6 +2072,28 @@ class SettingsActivity : AppCompatActivity() {
         switchTopUtilityBar = topBarRow.second
         body.addView(topBarRow.first)
 
+        val toolbarActionRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(8)
+            }
+        }
+        toolbarActionRow.addView(createTonalButton("Customize Top Bar") {
+            ToolbarOrderDialog.show(this, remotePrefs) {
+                syncUiFromPrefs()
+            }
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(6)
+            }
+        })
+        toolbarActionRow.addView(createResetTextButton(KeyboardPrefs.SECTION_TOOLBAR, "Toolbar & Shortcuts"))
+        body.addView(toolbarActionRow)
+
         body.addView(createDivider())
 
         val numRow = createSwitchRow(
@@ -1941,7 +2215,11 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun buildSizeAndFeedbackCard(): View {
-        val (card, body) = createCard(title = "Size & Tactile Feedback")
+        val (card, body) = createCard(
+            title = "Size & Tactile Feedback",
+            resetSection = KeyboardPrefs.SECTION_FEEDBACK,
+            resetLabel = "Sound & Haptics"
+        )
 
         // Height header + Material 3 Slider (180..300 step 5)
         val heightHeader = LinearLayout(this).apply {
@@ -2015,6 +2293,56 @@ class SettingsActivity : AppCompatActivity() {
         hapticStrengthContainer = hapSegView
         hapticStrengthSegments = hapSegs
         body.addView(hapSegView)
+
+        val hapReleaseRow = createSwitchRow(
+            title = "Haptic on release",
+            subtitle = "Tactile tick when lifting finger",
+            checked = remotePrefs.hapticOnRelease
+        ) { isChecked ->
+            remotePrefs.hapticOnRelease = isChecked
+        }
+        switchHapticOnRelease = hapReleaseRow.second
+        body.addView(hapReleaseRow.first)
+
+        val hapDurHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        }
+        hapDurHeader.addView(TextView(this).apply {
+            text = "Vibration duration"
+            textSize = 13f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextColor(colOnSurfaceVariant)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        val initDur = remotePrefs.hapticDurationMs.coerceIn(
+            KeyboardPrefs.MIN_HAPTIC_DURATION_MS,
+            KeyboardPrefs.MAX_HAPTIC_DURATION_MS
+        )
+        hapticDurationChip = createChip("$initDur ms", colPrimaryContainer, colOnPrimaryContainer).apply {
+            typeface = Typeface.MONOSPACE
+        }
+        hapDurHeader.addView(hapticDurationChip)
+        body.addView(hapDurHeader)
+
+        hapticDurationSlider = Slider(this).apply {
+            valueFrom = KeyboardPrefs.MIN_HAPTIC_DURATION_MS.toFloat()
+            valueTo = KeyboardPrefs.MAX_HAPTIC_DURATION_MS.toFloat()
+            stepSize = 1f
+            value = initDur.toFloat()
+            addOnChangeListener { _, newValue, fromUser ->
+                val v = newValue.roundToInt()
+                hapticDurationChip.text = "$v ms"
+                if (fromUser && !isSyncingUi) {
+                    remotePrefs.hapticDurationMs = v
+                }
+            }
+        }
+        body.addView(hapticDurationSlider)
 
         body.addView(createDivider())
 
@@ -2136,6 +2464,27 @@ class SettingsActivity : AppCompatActivity() {
             }
         }
         soundOptionsContainer.addView(soundVolumeSlider)
+
+        val btnSoundStudio = createTonalButton("Open Sound Studio") {
+            SoundStudioDialog.show(
+                activity = this,
+                remotePrefs = remotePrefs,
+                onPickAudio = { onPicked ->
+                    launchDocumentPicker(arrayOf("audio/*", "application/ogg"), onPicked)
+                }
+            ) {
+                syncUiFromPrefs()
+            }
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(10)
+            }
+        }
+        soundOptionsContainer.addView(btnSoundStudio)
+
         body.addView(soundOptionsContainer)
 
         return card
@@ -2276,6 +2625,105 @@ class SettingsActivity : AppCompatActivity() {
             )
         })
         col.addView(dataCard)
+
+        // Profile Backup & Portability (.tlprofile) Card
+        val (profileCard, profileBody) = createCard(
+            title = "Profile Backup & Portability",
+            subtitle = "Export, import, or reset all keyboard preferences (.tlprofile)"
+        )
+
+        profileBody.addView(createTonalButton("Export Profile") {
+            val json = remotePrefs.exportProfileJson()
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            cm?.setPrimaryClip(ClipData.newPlainText("True Light Profile", json))
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, "True Light Profile (.tlprofile)")
+                putExtra(Intent.EXTRA_TEXT, json)
+            }
+            try {
+                startActivity(Intent.createChooser(shareIntent, "Export True Light Profile"))
+            } catch (_: Exception) {
+                Toast.makeText(this, "Profile JSON copied to clipboard", Toast.LENGTH_SHORT).show()
+            }
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(8)
+            }
+        })
+
+        profileBody.addView(createOutlinedButton("Import Profile") {
+            val input = EditText(this).apply {
+                hint = "Paste .tlprofile JSON here"
+                setTextColor(colOnSurface)
+                setHintTextColor(colOnSurfaceVariant)
+                textSize = 13f
+                typeface = Typeface.MONOSPACE
+                minLines = 5
+                maxLines = 10
+                gravity = Gravity.TOP or Gravity.START
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                background = pillBg(colSurfaceContainer, 12, colOutlineVariant)
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+            }
+            val wrapper = FrameLayout(this).apply {
+                setPadding(dp(20), dp(12), dp(20), dp(4))
+                addView(input)
+            }
+            MaterialAlertDialogBuilder(this)
+                .setTitle("Import Profile (.tlprofile)")
+                .setView(wrapper)
+                .setPositiveButton("Import") { _, _ ->
+                    val raw = input.text.toString().trim()
+                    if (raw.isEmpty()) {
+                        Toast.makeText(this, "Paste a valid profile JSON first", Toast.LENGTH_SHORT).show()
+                        return@setPositiveButton
+                    }
+                    val ok = remotePrefs.importProfileJson(raw)
+                    if (ok) {
+                        syncUiFromPrefs()
+                        refreshRamMonitor()
+                        Toast.makeText(this, "Profile imported successfully", Toast.LENGTH_SHORT).show()
+                    } else {
+                        Toast.makeText(this, "Invalid profile JSON", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(8)
+            }
+        })
+
+        profileBody.addView(createOutlinedButton("Reset All Settings") {
+            MaterialAlertDialogBuilder(this)
+                .setTitle("Reset all settings?")
+                .setMessage("Restores every keyboard preference to factory defaults. Your learned words and clipboard stay untouched.")
+                .setPositiveButton("Reset All") { _, _ ->
+                    remotePrefs.resetSection(KeyboardPrefs.SECTION_ALL)
+                    syncUiFromPrefs()
+                    refreshRamMonitor()
+                    Toast.makeText(this, "All settings reset to defaults", Toast.LENGTH_SHORT).show()
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }.apply {
+            setTextColor(colError)
+            strokeColor = ColorStateList.valueOf(colError)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        })
+
+        col.addView(profileCard)
 
         return col
     }
@@ -2461,6 +2909,17 @@ class SettingsActivity : AppCompatActivity() {
             switchSpaceGlide.isChecked = remotePrefs.spaceCursorGlideEnabled
             switchSpaceLongPressLang.isChecked = remotePrefs.spaceLongPressLangEnabled
             switchSwipeDeleteWord.isChecked = remotePrefs.swipeDeleteWordEnabled
+            switchSnippetsEnabled.isChecked = remotePrefs.snippetsEnabled
+            snippetsCountChip.text = "${SnippetManager.parse(remotePrefs.snippetsJson).size} shortcuts"
+            updateSpaceSwipeSegments(remotePrefs.gestureSpaceSwipe)
+            updateSwipeUpSegments(remotePrefs.gestureSwipeUp)
+            updateSwipeDownSegments(remotePrefs.gestureSwipeDown)
+            val clampedSens = remotePrefs.cursorSensitivityDp
+                .coerceIn(KeyboardPrefs.MIN_CURSOR_SENSITIVITY_DP, KeyboardPrefs.MAX_CURSOR_SENSITIVITY_DP)
+            cursorSensitivityChip.text = "$clampedSens dp"
+            if (cursorSensitivitySlider.value.roundToInt() != clampedSens) {
+                cursorSensitivitySlider.value = clampedSens.toFloat()
+            }
 
             switchCustomCss.isChecked = remotePrefs.customCssEnabled
             switchKeyPopup.isChecked = remotePrefs.keyPopupEnabled
@@ -2495,6 +2954,17 @@ class SettingsActivity : AppCompatActivity() {
             updateIndividualKeysSummary()
 
             switchHaptic.isChecked = remotePrefs.hapticEnabled
+            switchHapticOnRelease.isChecked = remotePrefs.hapticOnRelease
+            switchHapticOnRelease.isEnabled = remotePrefs.hapticEnabled
+            val clampedHapticDur = remotePrefs.hapticDurationMs.coerceIn(
+                KeyboardPrefs.MIN_HAPTIC_DURATION_MS,
+                KeyboardPrefs.MAX_HAPTIC_DURATION_MS
+            )
+            hapticDurationChip.text = "$clampedHapticDur ms"
+            if (hapticDurationSlider.value.roundToInt() != clampedHapticDur) {
+                hapticDurationSlider.value = clampedHapticDur.toFloat()
+            }
+            hapticDurationSlider.isEnabled = remotePrefs.hapticEnabled
             switchSound.isChecked = remotePrefs.soundEnabled
             soundOptionsContainer.visibility = if (remotePrefs.soundEnabled) View.VISIBLE else View.GONE
             switchAggressiveStandbyTrim.isChecked = remotePrefs.aggressiveStandbyTrimEnabled
@@ -2512,6 +2982,40 @@ class SettingsActivity : AppCompatActivity() {
         )
         val idx = actions.indexOf(action).let { if (it >= 0) it else 0 }
         updateSegmentedControl(enterLongPressSegments, idx, enabled = true)
+    }
+
+    private fun updateSpaceSwipeSegments(action: Int) {
+        val actions = intArrayOf(
+            KeyboardPrefs.GESTURE_ACTION_NONE,
+            KeyboardPrefs.GESTURE_ACTION_CURSOR,
+            KeyboardPrefs.GESTURE_ACTION_SWITCH_LANG
+        )
+        val idx = actions.indexOf(action).let { if (it >= 0) it else 1 }
+        updateSegmentedControl(spaceSwipeSegments, idx, enabled = true)
+    }
+
+    private fun updateSwipeUpSegments(action: Int) {
+        val actions = intArrayOf(
+            KeyboardPrefs.GESTURE_ACTION_NONE,
+            KeyboardPrefs.GESTURE_ACTION_SHIFT,
+            KeyboardPrefs.GESTURE_ACTION_CLIPBOARD,
+            KeyboardPrefs.GESTURE_ACTION_EMOJI,
+            KeyboardPrefs.GESTURE_ACTION_HIDE_KB
+        )
+        val idx = actions.indexOf(action).let { if (it >= 0) it else 0 }
+        updateSegmentedControl(swipeUpSegments, idx, enabled = true)
+    }
+
+    private fun updateSwipeDownSegments(action: Int) {
+        val actions = intArrayOf(
+            KeyboardPrefs.GESTURE_ACTION_NONE,
+            KeyboardPrefs.GESTURE_ACTION_SHIFT,
+            KeyboardPrefs.GESTURE_ACTION_CLIPBOARD,
+            KeyboardPrefs.GESTURE_ACTION_EMOJI,
+            KeyboardPrefs.GESTURE_ACTION_HIDE_KB
+        )
+        val idx = actions.indexOf(action).let { if (it >= 0) it else 0 }
+        updateSegmentedControl(swipeDownSegments, idx, enabled = true)
     }
 
     private fun updateEmojiModeSegments(mode: Int) {
@@ -2637,6 +3141,22 @@ class SettingsActivity : AppCompatActivity() {
         val idx = levels.indexOf(strength).let { if (it >= 0) it else 1 }
         hapticStrengthContainer.alpha = if (hapticOn) 1f else 0.42f
         updateSegmentedControl(hapticStrengthSegments, idx, enabled = hapticOn)
+        if (::switchHapticOnRelease.isInitialized) {
+            switchHapticOnRelease.isEnabled = hapticOn
+        }
+        if (::hapticDurationSlider.isInitialized) {
+            hapticDurationSlider.isEnabled = hapticOn
+        }
+    }
+
+    private fun launchDocumentPicker(mimeTypes: Array<String>, onPicked: (Uri) -> Unit) {
+        pendingUriCallback = onPicked
+        try {
+            openDocumentLauncher.launch(mimeTypes)
+        } catch (_: Throwable) {
+            pendingUriCallback = null
+            Toast.makeText(this, "No document picker available", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun updateSoundProfileSegments(profile: Int) {

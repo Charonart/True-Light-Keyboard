@@ -4,6 +4,18 @@ All notable changes to **True Light Keyboard** are documented in this file.
 
 ---
 
+## [1.8.0] — 2026-12-07
+
+### New
+- **Images & Custom Fonts in Theme Studio**: Added an **Images & Font** tab inside **Theme & CSS Studio** supporting `RGB_565` photos for the keyboard backdrop (with instant pre-blur `0–25dp` and dim `0–90%`), per-group keys (`Keycap`, `Special`, `Spacebar`, `Enter`), and individual key overrides, plus custom `.ttf`/`.otf` font import — all bitmaps recycle immediately in `onWindowHidden()` for **0 KB standby graphics memory**.
+- **Sound Studio & Release Haptics**: New full-screen **Sound Studio** with both a zero-asset programmable PCM **Synthesizer** (`Pitch`, `Decay`, `Click noise`, `Per-key variance`, distinct Space/Enter tone) and 4-channel **Custom Audio Import** (`.wav`/`.ogg`/`.mp3` for Normal, Space, Backspace, Enter) with a live 4-key Test Pad, plus **Haptic on Release** and custom vibration duration (`1–40ms`).
+- **Text Shortcuts (Snippets)**: Create and live-test text expansion triggers (`;date`, `;time`, `;clip`, `{{date:dd/MM/yyyy}}`, `{{cursor}}`) that expand automatically on Space or Enter.
+- **Custom Top Bar & Remappable Gestures**: Reorder and toggle 8 idle Top Bar tools (including new pure-vector **Undo** and session **Incognito** mode), customize Spacebar swipe, Swipe Up/Down gestures, Cursor glide sensitivity (`6–24dp`), and **Backspace Swipe-Right Undo**.
+- **Extended CSS (45+ Properties) & Per-Key Selectors**: Added `enter-bg`, `enter-text-color`, `shift-active-bg`, `backspace-bg`, `number-row-bg`, `suggest-pill-bg/border`, `suggest-text-color`, `ripple-color`, `popup-radius/border`, `subtext-size`, `space-label`, `key-label-case`, `text-shadow`, and `key[token] { ... }` overrides.
+- **Per-Section Reset & `.tlprofile` Portability**: Every settings card now includes a dedicated **Reset** button restoring that section's defaults, alongside `.tlprofile` JSON **Export / Import** and **Reset All Settings**.
+
+---
+
 ## [1.7.0] — 2026-12-03
 
 ### New
